@@ -6,7 +6,7 @@ import os
 import shutil
 from dataclasses import dataclass
 
-from . import sistema
+from . import fontes, sistema
 from .fontes import rodar, tamanho_legivel
 
 BOM, ATENCAO, INFO, ESPERA = "bom", "atencao", "info", "espera"
@@ -23,7 +23,11 @@ class Resultado:
 
 
 def reinicio(marca="/var/run/reboot-required"):
-    if not os.path.exists(marca):
+    precisa = os.path.exists(marca)
+    if not precisa and marca == "/var/run/reboot-required" and fontes.base_fedora():
+        r = rodar(["dnf5", "--cacheonly", "needs-restarting", "-r"], tempo=15)
+        precisa = r.returncode == 1 and "Reboot is required" in (r.stdout + r.stderr)
+    if not precisa:
         return None
     return Resultado("reinicio", ATENCAO, "Reinicie quando puder", "Uma atualização só termina depois de reiniciar",
                      "Reiniciar", "reiniciar")

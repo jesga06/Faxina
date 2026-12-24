@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
-# Testa, monta o pacote .deb em dist/ e instala neste computador.
+# Testa, monta o pacote .deb (Ubuntu/Debian) ou .rpm (Fedora com DNF5) em dist/ e instala neste computador.
 # Com --so-montar, para depois de criar o pacote. O registro fica em empacotamento.log.
 set -Eeuo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 exec > >(tee empacotamento.log) 2>&1
 trap 'echo; echo "RESULTADO: FALHOU na linha $LINENO. O registro está em $PWD/empacotamento.log"; sleep 0.3' ERR
-{ command -v apt-get && command -v dpkg-query; } >/dev/null || { echo "O Faxina é feito para Ubuntu, Debian e sistemas baseados neles."; false; }
+if command -v apt-get >/dev/null && command -v dpkg-query >/dev/null; then
+  FAMILIA=deb
+elif command -v dnf5 >/dev/null && command -v rpm >/dev/null; then
+  FAMILIA=rpm
+  command -v rpmbuild >/dev/null || { echo "Para montar o .rpm, instale: sudo dnf5 install rpm-build"; false; }
+else
+  echo "O Faxina é feito para Ubuntu, Debian (e derivados) ou Fedora com DNF5."
+  false
+fi
 if [ "$(id -u)" = 0 ] && [ "${1:-}" != --so-montar ]; then echo "Rode sem sudo. O script pede a senha só para instalar."; false; fi
 
 VERSAO=$(sed -n 's/^VERSAO = "\(.*\)"$/\1/p' faxina/__init__.py)
@@ -59,13 +67,62 @@ Description: Limpeza do sistema e remoção de aplicativos
  AppImage e controla inicialização, processos, serviços e repositórios.
 FIM
 mkdir -p dist
-PACOTE="dist/faxina_${VERSAO}_all.deb"
-dpkg-deb --root-owner-group --build "$R" "$PACOTE"
-if [ "${1:-}" = --so-montar ]; then echo; echo "RESULTADO: PACOTE PRONTO em $PWD/$PACOTE"; exit 0; fi
+if [ "$FAMILIA" = rpm ]; then
+  rm -rf "$R/DEBIAN"
+  TOP="$OBRA/rpmbuild"
+  mkdir -p "$TOP"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS,tmp}
+  cp -a "$R" "$OBRA/faxina-$VERSAO"
+  tar -czf "$TOP/SOURCES/faxina-$VERSAO.tar.gz" -C "$OBRA" "faxina-$VERSAO"
+  cat > "$TOP/SPECS/faxina.spec" <<FIM
+Name:           faxina
+Version:        $VERSAO
+Release:        1%{?dist}
+Summary:        Limpeza do sistema e remoção de aplicativos
+License:        MIT
+BuildArch:      noarch
+Requires:       python3 >= 3.12, python3-gobject, gtk4 >= 4.14, libadwaita >= 1.5, glib2, polkit, qpdf, ca-certificates, dnf5
+Source0:        %{name}-%{version}.tar.gz
 
-echo "== Instalando (pede a senha)"
-chmod 755 "$OBRA"; cp "$PACOTE" "$OBRA/faxina.deb"; chmod 644 "$OBRA/faxina.deb"
-sudo apt-get install -y --reinstall --allow-downgrades "$OBRA/faxina.deb"
+%description
+Limpa arquivos desnecessários, remove aplicativos .rpm, Flatpak, Snap e
+AppImage e controla inicialização, processos, serviços e repositórios.
+
+%prep
+%setup -q -n faxina-%{version}
+
+%install
+cp -a usr %{buildroot}/
+
+%postun
+if [ "\${1:-}" = 0 ]; then
+  rm -rf /usr/share/faxina/__pycache__ /usr/share/faxina/faxina/__pycache__
+  rmdir /usr/share/faxina/faxina /usr/share/faxina 2>/dev/null || true
+fi
+
+%files
+/usr/bin/faxina
+/usr/share/faxina
+/usr/share/applications/local.faxina.Faxina.desktop
+/usr/share/metainfo/local.faxina.Faxina.metainfo.xml
+/usr/share/icons/hicolor/*/apps/local.faxina.Faxina.*
+/usr/share/doc/faxina
+FIM
+  rpmbuild --define "_topdir $TOP" --define "_tmppath $TOP/tmp" -bb "$TOP/SPECS/faxina.spec"
+  RPM_PRONTO=$(find "$TOP/RPMS/noarch" -name 'faxina-*.rpm' | head -n 1)
+  PACOTE="dist/faxina-${VERSAO}-1.noarch.rpm"
+  cp "$RPM_PRONTO" "$PACOTE"
+  if [ "${1:-}" = --so-montar ]; then echo; echo "RESULTADO: PACOTE PRONTO em $PWD/$PACOTE"; exit 0; fi
+  echo "== Instalando (pede a senha)"
+  sudo dnf5 install -y "$PACOTE"
+else
+  PACOTE="dist/faxina_${VERSAO}_all.deb"
+  dpkg-deb --root-owner-group --build "$R" "$PACOTE"
+  if [ "${1:-}" = --so-montar ]; then echo; echo "RESULTADO: PACOTE PRONTO em $PWD/$PACOTE"; exit 0; fi
+
+  echo "== Instalando (pede a senha)"
+  chmod 755 "$OBRA"; cp "$PACOTE" "$OBRA/faxina.deb"; chmod 644 "$OBRA/faxina.deb"
+  sudo apt-get install -y --reinstall --allow-downgrades "$OBRA/faxina.deb"
+fi
 # O atalho criado pelo instalar.sh esconderia o do pacote.
 rm -f "$HOME/.local/share/applications/local.faxina.Faxina.desktop" "$HOME"/.local/share/icons/hicolor/*/apps/local.faxina.Faxina.*
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true

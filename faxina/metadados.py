@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
 
-from . import appimage
+from . import appimage, fontes
 from .fontes import Falha
 
 LUGAR, PESSOA, APARELHO, QUANDO, OUTROS = "lugar", "pessoa", "aparelho", "quando", "outros"
@@ -410,7 +410,8 @@ def qpdf(*args):
     try:
         r = subprocess.run([programa, "--warning-exit-0", *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=False)
     except FileNotFoundError as e:
-        raise Falha("Para PDF, falta o programa qpdf. Instale com: sudo apt install qpdf") from e
+        dica = "sudo dnf5 install qpdf" if fontes.base_fedora() else "sudo apt install qpdf"
+        raise Falha(f"Para PDF, falta o programa qpdf. Instale com: {dica}") from e
     except subprocess.TimeoutExpired as e:
         raise Falha("O PDF demorou demais para ser lido.") from e
     if r.returncode:

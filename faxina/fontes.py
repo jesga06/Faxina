@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Encontra e remove aplicativos .deb, Flatpak, Snap e AppImage. Não depende do GTK."""
+"""Encontra e remove aplicativos .deb, .rpm, Flatpak, Snap e AppImage. Não depende do GTK."""
 
 import collections
 import functools
@@ -13,18 +13,22 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 
-DEB, FLATPAK, SNAP, APPIMAGE, LOCAL = "deb", "flatpak", "snap", "appimage", "local"
+DEB, RPM, FLATPAK, SNAP, APPIMAGE, LOCAL = "deb", "rpm", "flatpak", "snap", "appimage", "local"
+SISTEMA = (DEB, RPM)
 
 # Sem estes pacotes o sistema deixa de abrir a área de trabalho, conectar ou se atualizar.
 PROTEGIDOS = {
-    "apt", "dpkg", "systemd", "sudo", "pkexec", "polkitd", "dbus", "bash", "snapd",
+    "apt", "dpkg", "dnf", "dnf5", "rpm", "yum", "libdnf5", "systemd", "sudo", "pkexec", "polkit", "polkitd",
+    "dbus", "dbus-broker", "bash", "snapd", "NetworkManager", "network-manager", "selinux-policy",
+    "selinux-policy-targeted", "fedora-release", "fedora-release-common", "fedora-repos", "glibc", "coreutils",
     "gnome-shell", "gnome-session", "gnome-session-bin", "gnome-settings-daemon", "gnome-control-center",
-    "gdm3", "lightdm", "mutter", "nautilus", "xorg", "xserver-xorg-core", "xwayland",
-    "network-manager", "python3", "python3-gi", "libgtk-4-1", "libadwaita-1-0",
-    # Outras áreas de trabalho da família: Mint, KDE, XFCE, MATE, LXQt e Budgie.
+    "gdm", "gdm3", "lightdm", "mutter", "nautilus", "xorg", "xserver-xorg-core", "xwayland",
+    "python3", "python3-gi", "python3-gobject", "libgtk-4-1", "gtk4", "libadwaita-1-0", "libadwaita",
+    # Outras áreas de trabalho: Mint, KDE, XFCE, MATE, LXQt e Budgie.
     "cinnamon", "cinnamon-session", "cinnamon-control-center", "cinnamon-settings-daemon", "muffin", "nemo", "mintsystem",
-    "plasma-desktop", "plasma-workspace", "kwin-x11", "kwin-wayland", "systemsettings", "dolphin", "sddm", "polkit-kde-agent-1",
-    "xfce4-session", "xfce4-panel", "xfce4-settings", "xfwm4", "xfdesktop4", "thunar",
+    "plasma-desktop", "plasma-workspace", "kwin-x11", "kwin-wayland", "systemsettings", "dolphin", "sddm",
+    "plasma-login-manager", "polkit-kde-agent-1", "polkit-kde",
+    "xfce4-session", "xfce4-panel", "xfce4-settings", "xfwm4", "xfdesktop4", "xfdesktop", "thunar",
     "mate-session-manager", "mate-panel", "mate-control-center", "mate-settings-daemon", "marco", "caja",
     "lxqt-session", "lxqt-panel", "pcmanfm-qt", "budgie-desktop", "budgie-core", "budgie-control-center",
 }
@@ -32,11 +36,11 @@ FERRAMENTAS = {
     "update-manager", "software-properties-gtk", "network-manager-gnome", "gnome-software", "gnome-terminal", "yelp",
     "gnome-startup-applications", "gnome-disk-utility", "gnome-system-monitor", "gnome-logs", "gnome-power-manager",
     "gnome-language-selector", "language-selector-gnome", "system-config-printer", "seahorse", "gnome-tweaks",
-    "mintupdate", "mintinstall", "plasma-discover", "konsole", "xfce4-terminal", "mate-terminal",
+    "mintupdate", "mintinstall", "plasma-discover", "konsole", "xfce4-terminal", "mate-terminal", "ptyxis",
 }
 PREFIXOS_SISTEMA = ("zorin-", "ubuntu-desktop", "ubuntu-standard", "ubuntu-minimal", "gnome-core", "mint-meta-", "cinnamon-desktop", "kde-plasma-desktop",
-                    "kubuntu-desktop", "xubuntu-desktop", "task-")
-PREFIXOS_PROTEGIDOS = ("linux-image-", "linux-modules-", "grub-")
+                    "kubuntu-desktop", "xubuntu-desktop", "task-", "fedora-release-", "fedora-workstation-", "fedora-kde-")
+PREFIXOS_PROTEGIDOS = ("linux-image-", "linux-modules-", "kernel-core", "kernel-modules", "grub-", "grub2-")
 
 
 class Cancelado(Exception):
@@ -47,12 +51,21 @@ class Falha(Exception):
     """A remoção não deu certo; a mensagem pode ser mostrada na tela."""
 
 
-SO_DEBIAN = ("O Faxina é feito para Ubuntu, Debian e sistemas baseados neles, como Zorin e Mint. "
-             "Neste sistema, ele não conseguiria ver nem atualizar os programas direito, então prefere não abrir.")
+NAO_SUPORTADO = ("O Faxina é feito para Ubuntu, Debian e derivados (como Zorin e Mint), ou Fedora com DNF5. "
+                 "Neste sistema, ele não conseguiria ver nem atualizar os programas direito, então prefere não abrir.")
+SO_DEBIAN = NAO_SUPORTADO
 
 
 def base_debian():
     return bool(shutil.which("apt-get") and shutil.which("dpkg-query"))
+
+
+def base_fedora():
+    return bool(shutil.which("dnf5") and shutil.which("rpm"))
+
+
+def suportado():
+    return base_debian() or base_fedora()
 
 
 @dataclass
@@ -143,8 +156,15 @@ def aparece_no_menu(d):
         return False
     if "true" in (d.get("NoDisplay", "").lower(), d.get("Hidden", "").lower()):
         return False
-    so_em = [x for x in d.get("OnlyShowIn", "").split(";") if x]
-    return not so_em or bool({"GNOME", "zorin", "Zorin"} & set(so_em))
+    xdg = [x.strip() for x in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":") if x.strip()]
+    ambientes = set(xdg) if xdg else {"GNOME", "zorin", "Zorin"}
+    so_em = {x.strip() for x in d.get("OnlyShowIn", "").split(";") if x.strip()}
+    if so_em and not (ambientes & so_em):
+        return False
+    nao_em = {x.strip() for x in d.get("NotShowIn", "").split(";") if x.strip()}
+    if nao_em and (ambientes & nao_em):
+        return False
+    return True
 
 
 def tamanho_em_bytes(texto):
@@ -223,6 +243,66 @@ def listar_deb(pasta="/usr/share/applications"):
             if app and kib.isdigit():
                 app.tamanho = int(kib) * 1024
     return list(apps.values())
+
+
+def interpretar_donos_rpm(caminhos, saida):
+    """Lê donos de `rpm -qf`: {caminho: pacote}. Aceita registro exato (\\x1f/\\x1e), TAB ou linha a linha alinhada."""
+    desejados = set(caminhos)
+    donos = {}
+    if "\x1f" in saida:
+        for registro in saida.split("\x1e"):
+            caminho, sep, pacote = registro.partition("\x1f")
+            pacote = pacote.strip()
+            if sep and caminho in desejados and pacote and caminho not in donos:
+                donos[caminho] = pacote
+        return donos
+    linhas = saida.splitlines()
+    if any("\t" in linha for linha in linhas):
+        for linha in linhas:
+            caminho, sep, pacote = linha.partition("\t")
+            pacote = pacote.strip()
+            if sep and caminho in desejados and pacote and caminho not in donos:
+                donos[caminho] = pacote
+        return donos
+    if len(linhas) != len(caminhos) or any("\n" in c for c in caminhos):
+        return {}
+    for caminho, linha in zip(caminhos, linhas):
+        pacote = linha.strip()
+        if pacote and "is not owned by any package" not in pacote:
+            donos[caminho] = pacote
+    return donos
+
+
+def listar_rpm(pasta="/usr/share/applications"):
+    arquivos = {c: ler_desktop(c) for c in glob.glob(os.path.join(pasta, "*.desktop"))}
+    arquivos = {c: d for c, d in arquivos.items() if aparece_no_menu(d)}
+    if not arquivos or not shutil.which("rpm"):
+        return []
+    lista_caminhos = list(arquivos)
+    donos = interpretar_donos_rpm(
+        lista_caminhos,
+        rodar(["rpm", "-qf", "--qf", "[%{FILENAMES}\x1f%{=NAME}\x1e]", "--", *lista_caminhos]).stdout,
+    )
+    apps = {}
+    for caminho in sorted(donos, key=lambda c: (len(c), c)):
+        pacote = donos[caminho]
+        if caminho in arquivos and pacote in apps:
+            apps[pacote].nomes += nomes_do_atalho(caminho, arquivos[caminho])
+        if caminho in arquivos and pacote not in apps and not protegido(pacote):
+            d = arquivos[caminho]
+            apps[pacote] = App(RPM, pacote, d["Name"], icone=d.get("Icon", ""),
+                               nomes=[pacote, *nomes_do_atalho(caminho, d)])
+    if apps:
+        r = rodar(["rpm", "-q", "--qf", "%{NAME}\t%{SIZE}\n", "--", *apps])
+        for linha in r.stdout.splitlines():
+            nome, bytes_ = (linha.split("\t") + [""])[:2]
+            if nome in apps and bytes_.isdigit():
+                apps[nome].tamanho = int(bytes_)
+    return list(apps.values())
+
+
+def listar_sistema(pasta="/usr/share/applications"):
+    return (listar_deb(pasta) if base_debian() else []) + (listar_rpm(pasta) if base_fedora() else [])
 
 
 def interpretar_flatpak(saida):
@@ -347,8 +427,14 @@ def listar_local(atalhos=None):
 def listar_tudo():
     """Devolve (aplicativos, erros). Uma fonte com problema não derruba as outras."""
     apps, erros = [], []
-    for nome, funcao in ((".deb", listar_deb), ("Flatpak", listar_flatpak),
-                         ("Snap", listar_snap), ("AppImage", listar_appimage), ("Locais", listar_local)):
+    fontes_ativas = []
+    if base_debian():
+        fontes_ativas.append((".deb", listar_deb))
+    if base_fedora():
+        fontes_ativas.append((".rpm", listar_rpm))
+    fontes_ativas += [("Flatpak", listar_flatpak), ("Snap", listar_snap),
+                      ("AppImage", listar_appimage), ("Locais", listar_local)]
+    for nome, funcao in fontes_ativas:
         try:
             apps += funcao()
         except Exception as e:  # noqa: BLE001
@@ -362,6 +448,30 @@ def interpretar_simulacao(saida):
     return re.findall(r"^Remv (\S+)", saida, flags=re.M)
 
 
+def interpretar_simulacao_dnf(saida):
+    """Lê os pacotes listados nas seções de remoção do DNF5."""
+    secoes = (
+        "Removing:",
+        "Removing unused dependencies:",
+        "Removing dependent packages:",
+        "Removing groups:",
+        "Removing environmental groups:",
+    )
+    nomes, dentro = [], False
+    for linha in saida.splitlines():
+        if linha.strip() in secoes and not linha.startswith(" "):
+            dentro = True
+            continue
+        if dentro:
+            if not linha.startswith(" "):
+                dentro = False
+                continue
+            partes = linha.split()
+            if partes:
+                nomes.append(partes[0])
+    return list(dict.fromkeys(nomes))
+
+
 def essenciais(saida):
     achados = []
     for linha in saida.splitlines():
@@ -372,7 +482,21 @@ def essenciais(saida):
 
 
 def prever(app):
-    """Antes de remover um .deb, pergunta ao apt o que mais sairia junto. Não altera nada."""
+    """Antes de remover um .deb ou .rpm, pergunta ao gerenciador o que mais sairia junto. Não altera nada."""
+    if app.tipo == RPM:
+        r = rodar(["dnf5", "remove", "--assumeno", "--", app.id])
+        texto = (r.stdout or "") + "\n" + (r.stderr or "")
+        abortado = r.returncode == 1 and "Operation aborted by the user" in texto
+        if r.returncode != 0 and not abortado:
+            return Previa(bloqueio="O sistema não conseguiu preparar a remoção. " + resumo_erro(r))
+        saem = interpretar_simulacao_dnf(texto)
+        if not saem:
+            return Previa(bloqueio="Este aplicativo já não está instalado.")
+        ruins = [p for p in saem if protegido(p)]
+        if ruins:
+            return Previa(bloqueio="A remoção levaria junto partes essenciais do sistema"
+                                   f": {', '.join(ruins[:4])}.")
+        return Previa(outros=[p for p in saem if p != app.id])
     if app.tipo != DEB:
         return Previa()
     r = rodar(["apt-get", "-s", "remove", "--", app.id])
@@ -390,20 +514,25 @@ def prever(app):
 
 
 def parte_do_sistema(app, outros=()):
-    """Ferramentas que vêm com o Zorin: podem sair, mas com um aviso a mais."""
+    """Ferramentas que vêm com o sistema: podem sair, mas com um aviso a mais."""
     nomes = [p.split(":")[0] for p in (app.id, *outros)]
-    return app.tipo == DEB and (nomes[0] in FERRAMENTAS or any(n.startswith(PREFIXOS_SISTEMA) for n in nomes))
+    return app.tipo in SISTEMA and (nomes[0] in FERRAMENTAS or any(n.startswith(PREFIXOS_SISTEMA) for n in nomes))
 
 
-# Texto fixo: $1 é o pacote. Se o Faxina sumir no meio, o apt continua até o fim em vez de parar pela metade.
+# Textos fixos: $1 é o pacote. Se o Faxina sumir no meio, a remoção continua até o fim em vez de parar pela metade.
 REMOVER_DEB = """trap '' PIPE; export DEBIAN_FRONTEND=noninteractive
 exec /usr/bin/apt-get -o DPkg::Lock::Timeout=30 remove -y -- "$1"
+"""
+REMOVER_RPM = """trap '' PIPE
+exec /usr/bin/dnf5 remove -y -- "$1"
 """
 
 
 def comando(app, apagar_dados=False):
     if app.tipo == DEB:
         return ["pkexec", "/bin/sh", "-c", REMOVER_DEB, "faxina", app.id]
+    if app.tipo == RPM:
+        return ["pkexec", "/bin/sh", "-c", REMOVER_RPM, "faxina", app.id]
     if app.tipo == FLATPAK:
         escopo = f"--{app.escopo}" if app.escopo in ("user", "system") else f"--installation={app.escopo}"
         return ["flatpak", "uninstall", "-y", "--noninteractive", escopo,
@@ -418,6 +547,8 @@ def ainda_instalado(app):
     if app.tipo == DEB:
         r = rodar(["dpkg-query", "-W", "-f=${db:Status-Status}", app.id])
         return r.returncode == 0 and r.stdout.strip() == "installed"
+    if app.tipo == RPM:
+        return rodar(["rpm", "-q", "--", app.id]).returncode == 0
     if app.tipo == FLATPAK:
         escopo = f"--{app.escopo}" if app.escopo in ("user", "system") else f"--installation={app.escopo}"
         return rodar(["flatpak", "info", escopo, app.id]).returncode == 0
@@ -426,16 +557,18 @@ def ainda_instalado(app):
     return os.path.exists(app.id)
 
 
-# Os avisos mais comuns do apt, do flatpak, do snap e do pkexec, do mais específico para o mais geral.
+# Os avisos mais comuns do apt, do dnf5, do rpm, do flatpak, do snap e do pkexec, do mais específico para o mais geral.
 CONHECIDOS = [
     (r"Not authorized|authentication failed|incorrect password", "A senha não foi aceita."),
-    (r"Could not get lock|Unable to acquire the dpkg|is another process using it|has .+ change in progress",
+    (r"Could not get lock|Unable to acquire the dpkg|Waiting for process with pid|is another process using it|has .+ change in progress",
      "Outro programa está instalando ou atualizando algo agora. Espere ele terminar e tente de novo."),
     (r"dpkg was interrupted", "Uma instalação antiga ficou pela metade. Abra o Terminal e rode: sudo dpkg --configure -a"),
-    (r"enough free space|No space left on device|not enough disk space", "Falta espaço no disco."),
-    (r"Unmet dependencies|held broken packages|unmet dependencies", "Há pacotes com problema neste sistema. Abra o Terminal e rode: sudo apt --fix-broken install"),
-    (r"NO_PUBKEY|is not signed|signatures couldn't be verified", "Um dos repositórios não pôde ser confirmado como verdadeiro. Veja em Avançado, Repositórios."),
-    (r"Temporary failure resolving|Could not resolve|Could not connect|Failed to fetch|Connection timed out|Network is unreachable",
+    (r"enough free space|No space left on device|not enough disk space|needs \d+MB more space", "Falta espaço no disco."),
+    (r"Unmet dependencies|held broken packages|unmet dependencies|broken dependencies",
+     "Há pacotes com problema neste sistema. Confira pelo Terminal antes de tentar de novo."),
+    (r"NO_PUBKEY|is not signed|signatures couldn't be verified|GPG check failed|Public key for .* is not installed",
+     "Um dos repositórios não pôde ser confirmado como verdadeiro. Veja em Avançado, Repositórios."),
+    (r"Temporary failure resolving|Could not resolve|Could not connect|Failed to fetch|Failed to download|Connection timed out|Network is unreachable",
      "Não deu para baixar. Confira a internet e tente de novo."),
 ]
 
@@ -451,14 +584,14 @@ def resumo_erro(r):
 
 def remover(app, apagar_dados=False, esperados=None):
     """Remove e confere o resultado. `esperados` é a lista que a pessoa viu na confirmação."""
-    if app.tipo == DEB:
+    if app.tipo in SISTEMA:
         agora = prever(app)
         if agora.bloqueio:
             raise Falha(agora.bloqueio)
         if set(agora.outros) - set(esperados or []):
             raise Falha("Os pacotes mudaram desde a confirmação. Tente de novo.")
     r = rodar(comando(app, apagar_dados), tempo=None)
-    if app.tipo in (DEB, SNAP) and r.returncode == 126:
+    if app.tipo in (*SISTEMA, SNAP) and r.returncode == 126:
         raise Cancelado()
     if r.returncode != 0:
         raise Falha(resumo_erro(r))

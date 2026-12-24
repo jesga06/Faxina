@@ -81,6 +81,11 @@ done
 export LD_LIBRARY_PATH="$A/usr/lib" PYTHONHOME="$A/usr" PYTHONPATH="$A/usr/lib/python3/dist-packages" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 export GI_TYPELIB_PATH="$A/usr/lib/girepository-1.0" GDK_PIXBUF_MODULE_FILE="$A/usr/lib/loaders.cache"
 export XDG_DATA_DIRS="$A/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+if [ -z "${SSL_CERT_FILE:-}" ]; then
+  for ca in /etc/ssl/certs/ca-certificates.crt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /etc/ssl/certs/ca-bundle.crt; do
+    if [ -f "$ca" ] && [ -r "$ca" ] && [ -s "$ca" ]; then export SSL_CERT_FILE="$ca"; break; fi
+  done
+fi
 exec "$A/usr/bin/python3.12" "$A/usr/share/faxina/faxina.py" "$@"
 FIM
 chmod 755 "$D/AppRun"

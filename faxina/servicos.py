@@ -8,11 +8,11 @@ from .fontes import Cancelado, Falha, resumo_erro, rodar
 
 # Sem estes, o computador pode não iniciar, conectar, pedir senha ou abrir a sessão.
 ESSENCIAIS = {
-    "NetworkManager", "accounts-daemon", "alsa-restore", "apparmor", "blk-availability", "console-setup", "dbus",
-    "dbus-broker", "display-manager", "gdm", "gdm3", "keyboard-setup", "lightdm", "lvm2-monitor", "networking",
+    "NetworkManager", "accounts-daemon", "alsa-restore", "apparmor", "auditd", "blk-availability", "console-setup", "dbus",
+    "dbus-broker", "display-manager", "firewalld", "gdm", "gdm3", "keyboard-setup", "lightdm", "lvm2-monitor", "networking",
     "polkit", "rtkit-daemon", "secureboot-db", "setvtrgb", "snapd", "thermald", "udisks2", "ufw", "upower",
     "wpa_supplicant", "power-profiles-daemon", "switcheroo-control", "ubuntu-fan", "finalrd", "dmesg",
-    "sddm", "lxdm", "greetd", "iwd", "connman", "mdadm", "mdmonitor", "multipathd", "lvm2-lvmpolld", "polkitd",
+    "sddm", "plasma-login-manager", "lxdm", "greetd", "iwd", "connman", "mdadm", "mdmonitor", "multipathd", "lvm2-lvmpolld", "polkitd",
 }
 PREFIXOS = ("systemd-", "getty", "snapd.", "zorin", "grub", "e2scrub", "plymouth", "cryptsetup", "netplan", "NetworkManager-",
             "gpu-manager", "nvidia", "open-vm", "dm-", "cloud-", "user", "initrd", "rescue", "emergency", "debug-", "zfs-")
@@ -33,15 +33,23 @@ EXPLICACOES = {
     "gdm3": ("Tela de entrada", "Mostra a tela de senha e abre a área de trabalho."),
     "ModemManager": ("Internet por chip", "Só para modem 3G, 4G ou 5G. Pode desligar se não usa."),
     "ssh": ("Acesso remoto (SSH)", "Permite entrar neste computador por outro. Desligue se não usa."),
+    "sshd": ("Acesso remoto (SSH)", "Permite entrar neste computador por outro. Desligue se não usa."),
     "cron": ("Tarefas agendadas", "Roda tarefas de manutenção em horários marcados. Melhor deixar ligado."),
+    "crond": ("Tarefas agendadas", "Roda tarefas de manutenção em horários marcados. Melhor deixar ligado."),
+    "chronyd": ("Hora certa", "Mantém o relógio acertado pela internet. Melhor deixar ligado."),
     "anacron": ("Tarefas atrasadas", "Faz a manutenção que não rodou com o computador desligado."),
     "rsyslog": ("Registros do sistema", "Anota o que acontece, para ajudar a achar problemas."),
     "apport": ("Relatos de erro", "Junta informações quando um programa trava. Pode desligar."),
+    "abrtd": ("Relatos de erro", "Junta informações quando um programa trava. Pode desligar."),
+    "abrt-journal-core": ("Relatos de erro", "Observa os registros em busca de falhas de programas. Pode desligar."),
     "whoopsie": ("Envio de erros", "Manda relatos de travamento para a Ubuntu. Pode desligar."),
     "kerneloops": ("Erros do kernel", "Anota falhas do núcleo do sistema. Pode desligar."),
     "ufw": ("Firewall", "Ajuda a barrar conexões que você não pediu."),
+    "firewalld": ("Firewall", "Ajuda a barrar conexões que você não pediu."),
     "apparmor": ("Proteção dos programas", "Limita o que cada programa pode acessar."),
+    "auditd": ("Registro de segurança", "Anota eventos de segurança do sistema. Melhor deixar ligado."),
     "unattended-upgrades": ("Correções automáticas", "Instala sozinho as correções de segurança. Melhor deixar ligado."),
+    "dnf-automatic": ("Correções automáticas", "Instala sozinho as atualizações no Fedora. Melhor deixar ligado."),
     "udisks2": ("Pendrives e discos", "Faz pendrives e HDs aparecerem quando você conecta."),
     "upower": ("Bateria e energia", "Informa a carga da bateria."),
     "power-profiles-daemon": ("Modos de energia", "Troca entre economia e desempenho."),

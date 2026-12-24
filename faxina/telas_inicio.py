@@ -412,7 +412,7 @@ class Atualizacoes(Adw.Bin):
             self.busca = busca
             self.mostrar()
             self.janela.telas["visao"].receber("atualizacoes", verificacao.de_atualizacoes(busca))
-        em_segundo_plano(lambda: atualizacoes.procurar(apps or fontes.listar_deb()), pronto)
+        em_segundo_plano(lambda: atualizacoes.procurar(apps or fontes.listar_sistema()), pronto)
 
     def mostrar(self):
         b = self.busca

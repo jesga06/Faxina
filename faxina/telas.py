@@ -8,9 +8,9 @@ from . import backups, config, fontes, historico, inicio, lembrete, limpeza, nov
 from .animacao import Animacao
 from .base import Adw, Gio, GLib, Gtk, coluna, em_segundo_plano, esc, linhas, lista, pagina, texto
 
-ROTULOS = {fontes.DEB: "Sistema (.deb)", fontes.FLATPAK: "Flatpak", fontes.SNAP: "Snap", fontes.APPIMAGE: "AppImage",
-           fontes.LOCAL: "Instalado à mão"}
-FILTROS = [("Todos", None), ("Sistema", fontes.DEB), ("Flatpak", fontes.FLATPAK),
+ROTULOS = {fontes.DEB: "Sistema (.deb)", fontes.RPM: "Sistema (.rpm)", fontes.FLATPAK: "Flatpak", fontes.SNAP: "Snap",
+           fontes.APPIMAGE: "AppImage", fontes.LOCAL: "Instalado à mão"}
+FILTROS = [("Todos", None), ("Sistema", fontes.SISTEMA), ("Flatpak", fontes.FLATPAK),
            ("Snap", fontes.SNAP), ("AppImage", fontes.APPIMAGE), ("Locais", fontes.LOCAL)]
 
 
@@ -337,7 +337,8 @@ class Aplicativos(Adw.Bin):
 
     def visivel(self, linha):
         procura, app = self.busca.get_text().strip().casefold(), linha.app
-        return (self.filtro is None or app.tipo == self.filtro) and \
+        tipos = self.filtro if isinstance(self.filtro, tuple) else (self.filtro,)
+        return (self.filtro is None or app.tipo in tipos) and \
             (procura in app.nome.casefold() or procura in os.path.basename(app.id).casefold())
 
     def filtrar(self):

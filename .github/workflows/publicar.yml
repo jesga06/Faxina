@@ -1,4 +1,4 @@
-# A cada merge na main: testa, cria a tag e publica o .deb e o AppImage.
+# A cada merge na main: testa, cria a tag e publica o .deb, o .rpm e o AppImage.
 # Mudou só documentação? Então não sai versão nova.
 name: Publicar
 
@@ -53,6 +53,10 @@ jobs:
         with:
           name: pacotes
           path: dist/
+      - uses: actions/download-artifact@v8
+        with:
+          name: pacote-rpm
+          path: dist/
       - name: Anotar a versão no projeto
         run: |
           bash ferramentas/carimbar.sh "$VERSAO"
@@ -65,9 +69,9 @@ jobs:
           fi
       - name: Publicar
         run: |
-          (cd dist && sha256sum faxina.deb Faxina.AppImage > SHA256SUMS)
+          (cd dist && sha256sum faxina.deb faxina.rpm Faxina.AppImage > SHA256SUMS)
           bash ferramentas/notas.sh "$VERSAO" > notas.md
           git tag "v$VERSAO"
           git push origin "v$VERSAO"
           gh release create "v$VERSAO" --verify-tag --title "Faxina $VERSAO" --notes-file notas.md --generate-notes \
-            dist/faxina.deb dist/Faxina.AppImage dist/Faxina.AppImage.zsync dist/SHA256SUMS
+            dist/faxina.deb dist/faxina.rpm dist/Faxina.AppImage dist/Faxina.AppImage.zsync dist/SHA256SUMS

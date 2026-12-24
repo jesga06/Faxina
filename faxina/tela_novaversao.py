@@ -121,7 +121,7 @@ class NovaVersao(Gtk.Box):
     def confirmar(self):
         if self.janela.ocupado:
             return
-        como = "O sistema vai pedir a sua senha para instalar." if novaversao.forma() == novaversao.DEB else "O arquivo novo entra no lugar do antigo, com o mesmo nome."
+        como = "O sistema vai pedir a sua senha para instalar." if novaversao.forma() in (novaversao.DEB, novaversao.RPM) else "O arquivo novo entra no lugar do antigo, com o mesmo nome."
         self.janela.perguntar(f"Atualizar para o Faxina {self.versao}?", f"Ele é baixado da página do projeto e conferido antes de instalar. {como}",
                               "Atualizar", self.atualizar, perigo=False)
 

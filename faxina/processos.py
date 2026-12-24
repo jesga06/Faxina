@@ -17,7 +17,7 @@ PROTEGIDOS = {
     "gnome-session-binary", "gnome-session-ctl", "gdm-wayland-session", "gdm-x-session", "Xorg", "Xwayland", "mutter",
     "mutter-x11-frames", "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio", "gnome-keyring-daemon", "ssh-agent",
     "polkit-gnome-authentication-agent-1", "at-spi-bus-launcher", "at-spi2-registryd", "dconf-service", "gjs",
-    "gjs-console", "pkexec", "sudo", "apt-get", "dpkg", "snap", "flatpak", "bwrap", "xdg-dbus-proxy",
+    "gjs-console", "pkexec", "sudo", "apt-get", "dpkg", "dnf", "dnf5", "rpm", "packagekitd", "snap", "flatpak", "bwrap", "xdg-dbus-proxy",
     "gcr-ssh-agent", "p11-kit-remote", "p11-kit-server", "touchegg",
     # Mint, KDE, XFCE, MATE, LXQt e Budgie.
     "cinnamon", "cinnamon-launcher", "nemo-desktop", "muffin", "plasmashell", "kded5", "kded6", "ksmserver", "startplasma-x11", "startplasma-wayland",

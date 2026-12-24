@@ -11,6 +11,8 @@
 <p align="center">
   <a href="https://github.com/bezkyn/Faxina/releases/latest/download/faxina.deb"><b>Baixar .deb</b></a>
   &nbsp;·&nbsp;
+  <a href="https://github.com/bezkyn/Faxina/releases/latest/download/faxina.rpm"><b>Baixar .rpm</b></a>
+  &nbsp;·&nbsp;
   <a href="https://github.com/bezkyn/Faxina/releases/latest/download/Faxina.AppImage"><b>Baixar AppImage</b></a>
   &nbsp;·&nbsp;
   <a href="docs/guia.md">Guia de uso</a>
@@ -36,7 +38,7 @@ O Faxina junta essas tarefas em uma janela, em português, para quem nunca abriu
 
 **Mostra para onde foi o espaço.** Arquivos grandes, esquecidos em Downloads e fotos repetidas, mesmo com nomes diferentes.
 
-**Remove aplicativos com volta.** Vale para `.deb`, Flatpak, Snap e AppImage. O backup já vem marcado, e se bater o arrependimento é só restaurar.
+**Remove aplicativos com volta.** Vale para `.deb`, `.rpm`, Flatpak, Snap e AppImage. O backup já vem marcado, e se bater o arrependimento é só restaurar.
 
 **Atualiza tudo em um botão.** Sistema, Flatpak e Snap, com as correções de segurança primeiro.
 
@@ -75,16 +77,17 @@ As imagens usam dados de exemplo.
 
 ## Instalar
 
-Funciona no **Ubuntu 24.04** ou mais novo, **Zorin OS 18**, **Linux Mint 22** e **Debian 13**.
+Funciona no **Ubuntu 24.04** ou mais novo, **Zorin OS 18**, **Linux Mint 22**, **Debian 13** e **Fedora** (com DNF5).
 
-1. Baixe o [**faxina.deb**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.deb).
+1. Baixe o [**faxina.deb**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.deb) (Ubuntu/Debian) ou o [**faxina.rpm**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.rpm) (Fedora).
 2. Dê dois cliques no arquivo e clique em Instalar.
 3. Abra o Faxina pelo menu de aplicativos.
 
 Pelo terminal também dá:
 
 ```bash
-sudo apt install ./faxina.deb
+sudo apt install ./faxina.deb   # Ubuntu, Debian, Zorin e Mint
+sudo dnf5 install ./faxina.rpm  # Fedora
 ```
 
 Quer só experimentar, sem instalar? Use o [**AppImage**](https://github.com/bezkyn/Faxina/releases/latest/download/Faxina.AppImage). O [guia de instalação](docs/instalar.md) mostra cada passo e o que fazer se algo não der certo.

@@ -7,7 +7,8 @@ Python 3.12, GTK 4 e libadwaita, sem dependência baixada da internet e sem etap
 ```bash
 git clone https://github.com/bezkyn/Faxina.git
 cd Faxina
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 qpdf
+sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 qpdf     # Ubuntu/Debian
+sudo dnf5 install python3-gobject gtk4 libadwaita qpdf           # Fedora
 python3 faxina.py
 ```
 
@@ -47,7 +48,7 @@ A lógica não sabe que existe janela. Isso deixa os testes rápidos e permite r
 ## Montar os pacotes
 
 ```bash
-bash empacotar.sh --so-montar          # .deb em dist/
+bash empacotar.sh --so-montar          # .deb (Debian/Ubuntu) ou .rpm (Fedora) em dist/
 bash ferramentas/montar-appimage.sh    # AppImage em dist/. Precisa de um Ubuntu 24.04
 ```
 
@@ -59,9 +60,9 @@ Trocou ou acrescentou um ícone em `dados/icons`? Rode `bash ferramentas/juntar-
 
 Ninguém publica na mão:
 
-1. Você abre um pull request. O GitHub testa a lógica, monta os dois pacotes e abre cada um em um Ubuntu 24.04, um Debian 13 e um Linux Mint 22 limpos, passando por todas as telas.
+1. Você abre um pull request. O GitHub testa a lógica, monta os pacotes (`.deb`, `.rpm` e AppImage) e abre cada um em um Ubuntu 24.04, um Debian 13, um Linux Mint 22 e um Fedora limpos, passando por todas as telas.
 2. No merge para a `main`, tudo é testado de novo.
-3. Passou? Ele cria a tag e publica o lançamento com o `.deb` e o AppImage. Falhou? Nada é publicado.
+3. Passou? Ele cria a tag e publica o lançamento com o `.deb`, o `.rpm` e o AppImage. Falhou? Nada é publicado.
 
 O número sobe sozinho no final: de `0.12.0` para `0.12.1`. Para uma mudança maior, escreva o número que quiser em `faxina/__init__.py`, no mesmo pull request, e ele vale.
 

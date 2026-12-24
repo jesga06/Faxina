@@ -1,10 +1,10 @@
 # Como instalar
 
-O Faxina funciona no **Ubuntu 24.04 ou mais novo**, no **Zorin OS 18**, no **Linux Mint 22** e no **Debian 13**, em computadores de 64 bits comuns (x86_64). Em Fedora, Arch e outras famílias ele avisa que não é compatível e não abre.
+O Faxina funciona no **Ubuntu 24.04 ou mais novo**, no **Zorin OS 18**, no **Linux Mint 22**, no **Debian 13** e no **Fedora (com DNF5)**, em computadores de 64 bits comuns (x86_64). Em Arch e outras famílias ele avisa que não é compatível e não abre.
 
-Existem dois jeitos. Na dúvida, vá de `.deb`.
+Existem dois jeitos. Na dúvida, vá de `.deb` (Ubuntu/Debian) ou `.rpm` (Fedora).
 
-| | `.deb` | AppImage |
+| | `.deb` / `.rpm` | AppImage |
 |---|---|---|
 | Aparece no menu | Sim | Não, você abre pelo arquivo |
 | Pede senha para instalar | Sim | Não instala nada |
@@ -27,6 +27,16 @@ sudo apt install ./faxina.deb
 
 O `./` antes do nome faz diferença: sem ele, o apt procura na internet em vez de usar o arquivo que você baixou.
 
+## Com o arquivo .rpm (Fedora)
+
+1. Baixe o [faxina.rpm](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.rpm).
+2. Pelo terminal:
+
+```bash
+cd ~/Downloads
+sudo dnf5 install ./faxina.rpm
+```
+
 ## Com o AppImage
 
 1. Baixe o [Faxina.AppImage](https://github.com/bezkyn/Faxina/releases/latest/download/Faxina.AppImage).
@@ -47,7 +57,7 @@ Se você ligar o lembrete de limpeza e depois mudar o AppImage de pasta, ligue o
 
 O Faxina avisa quando sai uma versão nova. Em **Atualizações**, clique em **Atualizar**: ele baixa, confere se o arquivo é igual ao publicado e instala. Suas preferências, seu histórico e seus backups continuam no lugar.
 
-- No `.deb`, o sistema pede a sua senha.
+- No `.deb` e no `.rpm`, o sistema pede a sua senha.
 - No AppImage, o arquivo novo fica no lugar do antigo, com o mesmo nome.
 - Se você abre o Faxina por uma pasta, o botão leva à página do projeto, e a troca é com você.
 
@@ -58,7 +68,8 @@ Até a 0.13 esse botão não existia. Se a sua é uma dessas, baixe a nova e rep
 ## Remover
 
 ```bash
-sudo apt remove faxina
+sudo apt remove faxina   # Ubuntu, Debian, Zorin e Mint
+sudo dnf5 remove faxina  # Fedora
 ```
 
 No caso do AppImage, basta apagar o arquivo. Suas preferências, o histórico e os backups ficam em duas pastas. Se quiser apagar isso também:

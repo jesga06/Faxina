@@ -265,18 +265,18 @@ class Aplicativo(Adw.Application):
         self.estilo.load_from_string(css(tema.get_dark()))
 
     def recusar(self):
-        """Fora da família do Debian, metade das telas mostraria informação errada."""
+        """Fora das famílias suportadas, metade das telas mostraria informação errada."""
         janela = Adw.ApplicationWindow(application=self, title="Faxina", default_width=520, default_height=420)
         janela.add_css_class("faxina")
         tela = Adw.ToolbarView()
         tela.add_top_bar(Adw.HeaderBar())
-        tela.set_content(Adw.StatusPage(icon_name="ph-info-symbolic", title="Este sistema não é compatível", description=esc(fontes.SO_DEBIAN)))
+        tela.set_content(Adw.StatusPage(icon_name="ph-info-symbolic", title="Este sistema não é compatível", description=esc(fontes.NAO_SUPORTADO)))
         janela.set_content(tela)
         janela.present()
         self.falhou = True
 
     def do_activate(self):
-        if not fontes.base_debian():
+        if not fontes.suportado():
             self.recusar()
             return
         janela = self.get_active_window() or Janela(self)

@@ -34,10 +34,17 @@ def gravar(caminho, conteudo):
 
 
 class Leitura(unittest.TestCase):
-    def test_so_abre_na_familia_do_debian(self):
+    def test_so_abre_em_sistemas_suportados(self):
         for faltam, certo in (((), True), (("apt-get",), False), (("dpkg-query",), False)):
             with mock.patch.object(f.shutil, "which", side_effect=lambda n, faltam=faltam: None if n in faltam else "/usr/bin/" + n):
                 self.assertEqual(f.base_debian(), certo)
+        for faltam, certo in (((), True), (("dnf5",), False), (("rpm",), False)):
+            with mock.patch.object(f.shutil, "which", side_effect=lambda n, faltam=faltam: None if n in faltam else "/usr/bin/" + n):
+                self.assertEqual(f.base_fedora(), certo)
+        with mock.patch.object(f, "base_debian", return_value=False), mock.patch.object(f, "base_fedora", return_value=True):
+            self.assertTrue(f.suportado())
+        with mock.patch.object(f, "base_debian", return_value=False), mock.patch.object(f, "base_fedora", return_value=False):
+            self.assertFalse(f.suportado())
 
     def test_tamanhos(self):
         self.assertEqual(f.tamanho_em_bytes("412.5\u00a0MB"), 412_500_000)
@@ -58,7 +65,14 @@ class Leitura(unittest.TestCase):
             self.assertEqual(d["Name"], "Arquivos")
             self.assertTrue(f.aparece_no_menu(d))
             self.assertFalse(f.aparece_no_menu({**d, "NoDisplay": "true"}))
-            self.assertFalse(f.aparece_no_menu({**d, "OnlyShowIn": "KDE;"}))
+            with mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "GNOME"}):
+                self.assertFalse(f.aparece_no_menu({**d, "OnlyShowIn": "KDE;"}))
+            with mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "ubuntu:KDE"}):
+                self.assertTrue(f.aparece_no_menu({**d, "OnlyShowIn": "KDE;"}))
+            with mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "KDE"}):
+                self.assertFalse(f.aparece_no_menu({**d, "OnlyShowIn": "GNOME;"}))
+                self.assertFalse(f.aparece_no_menu({**d, "NotShowIn": " KDE ;"}))
+                self.assertTrue(f.aparece_no_menu({**d, "OnlyShowIn": " KDE ; "}))
 
     def test_traducao_do_pacote_de_idioma(self):
         with tempfile.TemporaryDirectory() as t:
@@ -70,6 +84,23 @@ class Leitura(unittest.TestCase):
     def test_donos(self):
         saida = "vlc-bin, vlc: /usr/share/applications/vlc.desktop\ndiversion by x from: /y\n"
         self.assertEqual(f.interpretar_donos(saida), {"/usr/share/applications/vlc.desktop": "vlc-bin"})
+
+    def test_donos_rpm(self):
+        caminhos = ["/usr/share/applications/vlc.desktop", "/usr/share/applications/manual.desktop"]
+        saida = "vlc\nfile /usr/share/applications/manual.desktop is not owned by any package\n"
+        self.assertEqual(f.interpretar_donos_rpm(caminhos, saida), {"/usr/share/applications/vlc.desktop": "vlc"})
+        exato = (
+            "/usr/share/applications/kde.desktop\x1fkdeconnectd\x1e"
+            "/usr/share/applications/kde.desktop\x1fkde-connect\x1e"
+            "/usr/share/applications/vlc.desktop\x1fvlc\x1e"
+            "/usr/share/applications/fora.desktop\x1foutro\x1e"
+        )
+        self.assertEqual(
+            f.interpretar_donos_rpm(["/usr/share/applications/kde.desktop", "/usr/share/applications/vlc.desktop"], exato),
+            {"/usr/share/applications/kde.desktop": "kdeconnectd", "/usr/share/applications/vlc.desktop": "vlc"},
+        )
+        # Linha a linha desalinhado nunca pode trocar donos de lugar.
+        self.assertEqual(f.interpretar_donos_rpm(caminhos, "a\nb\nc\n"), {})
 
     def test_flatpak(self):
         apps = f.interpretar_flatpak("org.gimp.GIMP\tGIMP\t412.5 MB\tsystem\norg.x.Y\tY\t1.0 GB\tuser\n")
@@ -147,6 +178,41 @@ class Remocao(unittest.TestCase):
         self.assertNotIn("--delete-data", f.comando(app))
         self.assertIn("--delete-data", f.comando(app, True))
         self.assertEqual(f.comando(f.App(f.APPIMAGE, "/a", "A", atalhos=["/b"])), ["gio", "trash", "--", "/a", "/b"])
+        rpm = f.App(f.RPM, "vlc", "VLC")
+        self.assertEqual(f.comando(rpm)[:2], ["pkexec", "/bin/sh"])
+        self.assertIn("dnf5 remove -y", f.comando(rpm)[3])
+
+    def test_previa_e_bloqueio_rpm(self):
+        rpm = f.App(f.RPM, "fzf", "fzf")
+        saida = (
+            "Package  Arch    Version          Repository  Size\n"
+            "Removing:\n"
+            " fzf     x86_64  0:0.75.0-2.fc45  updates     5.7 MiB\n"
+            "Removing unused dependencies:\n"
+            " dep-a   x86_64  0:1.0-1.fc45     fedora      1.0 MiB\n"
+            "\nTransaction Summary:\n"
+            "Operation aborted by the user.\n"
+        )
+        with mock.patch.object(f, "rodar", return_value=resposta(1, saida)):
+            p = f.prever(rpm)
+        self.assertEqual((p.outros, p.bloqueio), (["dep-a"], ""))
+        with mock.patch.object(f, "rodar", return_value=resposta(1, "Removing:\n dnf5  x86_64  0:5.4-1  fedora  1 MiB\nOperation aborted by the user.\n")):
+            self.assertIn("essenciais", f.prever(rpm).bloqueio)
+        dep = (
+            "Removing:\n fzf x86_64 0:0.75.0-2.fc45 updates 5.7 MiB\n"
+            "Removing dependent packages:\n NetworkManager x86_64 1:1.50-1 fedora 1 MiB\n"
+            "Operation aborted by the user.\n"
+        )
+        with mock.patch.object(f, "rodar", return_value=resposta(1, dep)):
+            self.assertIn("essenciais", f.prever(rpm).bloqueio)
+        grp = (
+            "Removing:\n fzf x86_64 0:0.75.0-2.fc45 updates 5.7 MiB\n"
+            "Removing groups:\n extra-pkg\n"
+            "Operation aborted by the user.\n"
+        )
+        with mock.patch.object(f, "rodar", return_value=resposta(1, grp)):
+            self.assertIn("extra-pkg", f.prever(rpm).outros)
+        self.assertTrue(f.parte_do_sistema(f.App(f.RPM, "konsole", "")))
 
 
 class Sistema(unittest.TestCase):
@@ -273,6 +339,28 @@ class Limpeza(unittest.TestCase):
                 mock.patch.object(limpeza, "rodar") as rodar:
             self.assertRaisesRegex(f.Falha, "mudou", limpeza.limpar, {"sobras": [limpeza.Item("a", "", 1)]})
             rodar.assert_not_called()
+
+    def test_limpeza_fedora(self):
+        with mock.patch.object(f, "base_fedora", return_value=True), \
+                mock.patch.object(f, "base_debian", return_value=False):
+            c = limpeza.comando_raiz({"pacotes", "sobras", "falhas"})
+            self.assertIn("dnf5 clean packages", c[3])
+            self.assertIn("dnf5 autoremove -y", c[3])
+            self.assertIn("/var/lib/systemd/coredump", c[3])
+            self.assertNotIn("DEBIAN_FRONTEND", c[3])
+            self.assertEqual(subprocess.run(["sh", "-n", "-c", c[3]]).returncode, 0)
+        sim = "Removing:\n sobra  x86_64  0:1.0-1.fc45  fedora  1.0 MiB\nOperation aborted by the user.\n"
+        with mock.patch.object(limpeza.shutil, "which", return_value="/usr/bin/dnf5"), \
+                mock.patch.object(limpeza, "rodar", side_effect=[resposta(1, sim), resposta(0, "sobra\t1.0-1.fc45\t2048\nsobra\t1.0-1.fc45\t1024\n")]):
+            self.assertEqual(limpeza.sobras_dnf(), {"sobra": ("1.0-1.fc45", 3072)})
+        with mock.patch.object(limpeza.shutil, "which", return_value="/usr/bin/dnf5"), \
+                mock.patch.object(limpeza, "rodar", return_value=resposta(1, erro="cache error")):
+            self.assertRaises(f.Falha, limpeza.sobras_dnf, True)
+        with mock.patch.object(f, "base_fedora", return_value=True), \
+                mock.patch.object(f, "base_debian", return_value=False), \
+                mock.patch.object(limpeza, "alvos", return_value=["/var/cache/libdnf5/r/packages/foo-1.0-1.rpm"]):
+            item, = limpeza.itens("pacotes")
+            self.assertEqual((item.nome, item.detalhe), ("foo", "Versão 1.0-1"))
 
 
 class Inicio(unittest.TestCase):
@@ -759,6 +847,50 @@ class Backups(unittest.TestCase):
         gravar(b.pasta + "/0-a.AppImage", "outro")
         self.assertRaisesRegex(f.Falha, "alterado", backups.restaurar, b)
 
+    def test_rpm_cache_e_reinstalacao(self):
+        cache = self.t + "/cache/updates/packages"
+        out = self.t + "/out"
+        os.makedirs(out, exist_ok=True)
+        gravar(cache + "/vlc-3.0.21-1.fc45.x86_64.rpm", "rpm")
+        app = f.App(f.RPM, "vlc", "VLC")
+        with mock.patch.object(backups, "rodar", return_value=resposta(saida="vlc\t0\t3.0.21\t1.fc45\tx86_64\n")) as q:
+            dados = backups.criar_rpm(app, [], out, cache=self.t + "/cache")
+        self.assertIn("--", q.call_args[0][0])
+        self.assertEqual(dados, {"versao": "3.0.21-1.fc45"})
+        self.assertTrue(os.path.isfile(out + "/vlc-3.0.21-1.fc45.x86_64.rpm"))
+        with mock.patch.object(backups, "rodar", return_value=resposta(saida="vlc\t2\t3.0.21\t1.fc45\tx86_64\n")):
+            self.assertEqual(backups.criar_rpm(app, [], out, cache=self.t + "/cache"), {"versao": "2:3.0.21-1.fc45"})
+        self.assertRaises(f.Falha, backups.criar_rpm, f.App(f.RPM, "--eval=1", "Bad"), [], out, self.t + "/cache")
+        with mock.patch.object(backups, "rodar", side_effect=[resposta(saida="avulso\t0\t1.0\t1.fc45\tnoarch\n"), resposta(1)]):
+            self.assertRaisesRegex(f.Falha, "avulso", backups.criar_rpm, f.App(f.RPM, "avulso", "Avulso"), [], self.t, self.t + "/nada")
+        # Falha com arquivo parcial (.part) precisa ser rejeitada e limpa.
+        parcial_dir = self.t + "/parcial"
+        os.makedirs(parcial_dir, exist_ok=True)
+        def fake_dl(args, tempo=None):
+            if args[0] == "dnf5":
+                gravar(parcial_dir + "/avulso-1.0-1.fc45.noarch.rpm.part", "meio")
+                return resposta(1, erro="rede caiu")
+            return resposta(saida="avulso\t0\t1.0\t1.fc45\tnoarch\n")
+        with mock.patch.object(backups, "rodar", side_effect=fake_dl):
+            self.assertRaises(f.Falha, backups.criar_rpm, f.App(f.RPM, "avulso", "Avulso"), [], parcial_dir, self.t + "/nada")
+        self.assertEqual(os.listdir(parcial_dir), [])
+        # Symlink no cache não pode ser copiado.
+        sym_dir = self.t + "/sym_out"
+        os.makedirs(sym_dir, exist_ok=True)
+        alvo_sec = self.t + "/segredo"
+        gravar(alvo_sec, "SECRET")
+        os.symlink(alvo_sec, cache + "/sym-1.0-1.fc45.x86_64.rpm")
+        with mock.patch.object(backups, "rodar", side_effect=[resposta(saida="sym\t0\t1.0\t1.fc45\tx86_64\n"), resposta(1)]):
+            self.assertRaises(f.Falha, backups.criar_rpm, f.App(f.RPM, "sym", "Sym"), [], sym_dir, self.t + "/cache")
+        self.assertEqual(os.listdir(sym_dir), [])
+        b_vazio = backups.Backup(self.t, app, 0, "3.0.21-1.fc45", 0, {"versao": "3.0.21-1.fc45", "somas": {}})
+        self.assertRaisesRegex(f.Falha, "nenhum pacote", backups.reinstalar, b_vazio, ("pkexec",))
+        b = backups.Backup(self.t, app, 0, "3.0.21-1.fc45", 3, {"versao": "3.0.21-1.fc45", "somas": {"vlc-3.0.21-1.fc45.x86_64.rpm": ""}})
+        with mock.patch.object(backups, "rodar", return_value=resposta()) as rodar, \
+                mock.patch.object(f, "ainda_instalado", return_value=True):
+            backups.reinstalar(b, ("pkexec",))
+        self.assertIn("dnf5 install -y", rodar.call_args[0][0][3])
+
 
 class Sobras(unittest.TestCase):
     def setUp(self):
@@ -842,6 +974,19 @@ class Espaco(unittest.TestCase):
                 config.proteger(t + "/Filmes")
                 self.assertRaisesRegex(f.Falha, "protegida", espaco.para_lixeira, t + "/Filmes/a.mp4")
 
+    def test_rpm_instalado_e_comparacao(self):
+        self.assertEqual(espaco.comparar_evr("1:1.0-1", "0:9.9-9"), 1)
+        self.assertEqual(espaco.comparar_evr("1.0~rc1-1", "1.0-1"), -1)
+        self.assertEqual(espaco.comparar_evr("1.0^git1-1", "1.0-1"), 1)
+        self.assertEqual(espaco.comparar_evr("1.10-1.fc45", "1.2-1.fc45"), 1)
+        with mock.patch.object(espaco, "rodar", return_value=resposta(saida="--version\t1.0-1\n")) as r:
+            self.assertFalse(espaco.rpm_instalado("/tmp/x.rpm"))
+            self.assertEqual(r.call_count, 1)
+            self.assertIn("--", r.call_args[0][0])
+        with mock.patch.object(espaco.shutil, "which", return_value=None), \
+                mock.patch.object(espaco, "rodar", side_effect=[resposta(saida="foo\t1.0-1\n"), resposta(saida="1.2-1\n")]):
+            self.assertTrue(espaco.rpm_instalado("/tmp/foo.rpm"))
+
 
 class Atualizacoes(unittest.TestCase):
     def test_leitura(self):
@@ -856,10 +1001,22 @@ class Atualizacoes(unittest.TestCase):
         self.assertEqual(atualizacoes.interpretar_snap("All snaps up to date.\n"), [])
         s, = atualizacoes.interpretar_snap("Name Version Rev Size Publisher Notes\nblender 4.3 9 350MB x classic\n")
         self.assertEqual((s.nome, s.para, s.tamanho), ("blender", "4.3", 350_000_000))
+        dnf = ("Repositories loaded.\nUpgrades\n"
+               "firefox.x86_64  162.0.2-1.fc45  updates\n"
+               "mesa-libGL.x86_64 25.0-1.fc45 updates\n"
+               "mesa-libGL.i686 25.0-1.fc45 updates\n"
+               "mirrors.fedoraproject.org timed out during refresh\n"
+               "Obsoleting packages\nfoo.x86_64 1 fedora\n")
+        itens_dnf = atualizacoes.interpretar_dnf(dnf)
+        self.assertEqual([(d.id, d.tipo, d.nome, d.para) for d in itens_dnf],
+                         [("firefox:x86_64", f.RPM, "firefox", "162.0.2-1.fc45"),
+                          ("mesa-libGL:x86_64", f.RPM, "mesa-libGL", "25.0-1.fc45"),
+                          ("mesa-libGL:i686", f.RPM, "mesa-libGL", "25.0-1.fc45")])
 
     def test_comando_fixo_e_cancelamento(self):
         c = atualizacoes.comando({f.DEB, f.SNAP})
         self.assertEqual(subprocess.run(["sh", "-n", "-c", c[3]]).returncode, 0)
+        self.assertIn("dnf5 upgrade -y", atualizacoes.comando({f.RPM})[3])
         self.assertEqual(atualizacoes.comando({f.FLATPAK}), [])
         novo = atualizacoes.Atualizacao
         itens = [novo(f.DEB, "vlc", "VLC", "1", "2"), novo(f.FLATPAK, "org.x.Y", "Ypsilon", "1", "2")]
@@ -887,6 +1044,14 @@ class Atualizacoes(unittest.TestCase):
         self.assertGreater(a.fracao, antes)
         self.assertLess(a.fracao, 1)
         self.assertFalse(a.ler("qualquer outra coisa"))
+        ad = atualizacoes.Andamento([novo(f.RPM, "firefox", "Firefox", "", "162.0")])
+        self.assertTrue(ad.ler("[1/2] Downloading firefox-162.0-1.fc45.x86_64"))
+        self.assertEqual(ad.frase, "Baixando 1 de 2")
+        self.assertTrue(ad.ler("[2/2] Upgrading firefox-162.0-1.fc45.x86_64"))
+        self.assertIn("Instalando", ad.frase)
+        self.assertTrue(ad.ler("[2/2] Replacing firefox-161.0-1.fc45.x86_64"))
+        self.assertTrue(ad.ler("[1/2] firefox-162.0 100% | 10.0 MiB/s | 5.0 MiB"))
+        self.assertFalse(ad.ler("[" + "9" * 5000 + "/2] Downloading x"))
 
     def test_rodar_vivo(self):
         linhas = []
@@ -903,6 +1068,12 @@ class Verificacao(unittest.TestCase):
         self.assertEqual(v.espaco(4 * 10**9, 223 * 10**9).titulo, "O disco está quase cheio")
         self.assertEqual(v.memoria(95, 100).estado, v.ATENCAO)
         self.assertIsNone(v.reinicio("/nao/existe"))
+        with mock.patch.object(f, "base_fedora", return_value=True), \
+                mock.patch.object(v, "rodar", return_value=resposta(1, "Reboot is required to fully utilize these updates.")):
+            self.assertEqual(v.reinicio().estado, v.ATENCAO)
+        with mock.patch.object(f, "base_fedora", return_value=True), \
+                mock.patch.object(v, "rodar", return_value=resposta(1, "Download failed")):
+            self.assertIsNone(v.reinicio())
         vazia = atualizacoes.Busca()
         self.assertEqual(v.de_atualizacoes(vazia).estado, v.BOM)
         self.assertEqual(v.de_atualizacoes(atualizacoes.Busca(erros=["x"])).estado, v.INFO)
@@ -1136,6 +1307,43 @@ class Repositorios(unittest.TestCase):
                 self.assertEqual(arq.read(), self.LIST)
             self.assertRaises(f.Falha, repositorios.alternar, r, True, ())  # r é da leitura antiga
             self.assertEqual(sorted(os.listdir(t + "/sources.list.d")), ["meu app.list", "meu app.list.save"])
+
+    def test_repo_fedora(self):
+        texto = ("[fedora]\nname=Fedora 45 - x86_64\nmetalink=https://mirrors.fedoraproject.org/metalink?repo=f45\nenabled=1\n"
+                 "\n# terceiro\n[copr:exemplo]\nname=Copr exemplo\nbaseurl=https://download.copr.fedorainfracloud.org/results/a/b\nenabled=1\n")
+        fedora, copr = repositorios.interpretar_repo(texto, "/etc/yum.repos.d/teste.repo")
+        self.assertEqual((fedora.oficial, fedora.ativo, copr.oficial, copr.ativo), (True, True, False, True))
+        desligado = repositorios.novo_texto(copr, False)
+        self.assertIn("# terceiro", desligado)
+        f2, c2 = repositorios.interpretar_repo(desligado, "/etc/yum.repos.d/teste.repo")
+        self.assertEqual((f2.ativo, c2.ativo), (True, False))
+        # Casos extremos: BOM, comentário inline, enabled duplicado, linha única sem \n, CRLF e spoof.
+        bom = "\ufeff[thirdparty] # cmt\nname=TP\nbaseurl=https://example.com\nenabled=0 # off\nenabled=1\n"
+        tp, = repositorios.interpretar_repo(bom, "/etc/yum.repos.d/tp.repo")
+        self.assertTrue(tp.ativo)
+        self.assertFalse(repositorios.interpretar_repo(repositorios.novo_texto(tp, False), "/etc/yum.repos.d/tp.repo")[0].ativo)
+        uma, = repositorios.interpretar_repo("[thirdparty]", "/etc/yum.repos.d/uma.repo")
+        self.assertFalse(repositorios.interpretar_repo(repositorios.novo_texto(uma, False), "/etc/yum.repos.d/uma.repo")[0].ativo)
+        crlf, = repositorios.interpretar_repo("[tp]\r\nname=TP\r\nbaseurl=https://example.com\r\n", "/etc/yum.repos.d/c.repo")
+        self.assertNotIn("\r\n\n", repositorios.novo_texto(crlf, False).replace("\r\n", "\r\n"))
+        self.assertIn("enabled=0\r\n", repositorios.novo_texto(crlf, False))
+        falso, = repositorios.interpretar_repo("[fedora]\nbaseurl=https://evil.example.com/rpm\n", "/etc/yum.repos.d/f.repo")
+        self.assertFalse(falso.oficial)
+        copr_maiusc, = repositorios.interpretar_repo("[COPR:USER:PKG]\nbaseurl=https://copr-be.cloud.fedoraproject.org/x\n", "/etc/yum.repos.d/c.repo")
+        self.assertFalse(copr_maiusc.oficial)
+        self.assertEqual(repositorios.familia(repositorios.Repositorio("/x.repo", 0, "RPM Fusion for Fedora 41", "rpmfusion.org", "a", True, True, "")), "RPM Fusion")
+        self.assertEqual(repositorios.familia(repositorios.Repositorio("/x.repo", 0, "Google Chrome (Fedora)", "dl.google.com", "a", True, True, "")), "Google Chrome")
+        self.assertEqual(repositorios.familia(repositorios.Repositorio("/x.repo", 0, "Terra for Fedora 41", "terrapkg.com", "a", True, True, "")), "Terra")
+        with tempfile.TemporaryDirectory() as t:
+            etc, dnf5 = t + "/etc", t + "/dnf5"
+            gravar(etc + "/fedora.repo", "[updates]\nname=Updates\nbaseurl=https://mirrors.fedoraproject.org/u\n")
+            gravar(dnf5 + "/fedora.repo", "[fedora]\nname=Fedora\nbaseurl=https://mirrors.fedoraproject.org/f\n[updates]\nname=Updates\n")
+            with mock.patch.object(repositorios, "PASTA_FEDORA", etc), \
+                    mock.patch.object(repositorios, "PASTA_DNF5", dnf5), \
+                    mock.patch.object(repositorios, "pasta_padrao", return_value=etc), \
+                    mock.patch.object(f, "base_fedora", return_value=True):
+                ids = [r.detalhe for r in repositorios.listar()]
+            self.assertEqual(sorted(ids), ["fedora", "updates"])
 
 
 class ComPastaPropria(unittest.TestCase):
@@ -1511,13 +1719,26 @@ class NovaVersao(ComPastaPropria):
     def test_reconhece_a_si_mesmo(self):
         a = f.App
         with mock.patch.object(novaversao, "RAIZ", "/usr/share/faxina"):
-            self.assertTrue(novaversao.sou_eu(a(f.DEB, "faxina", "Faxina")))
-            self.assertFalse(novaversao.sou_eu(a(f.DEB, "vlc", "VLC")))
+            with mock.patch.object(f, "base_debian", return_value=True), \
+                    mock.patch.object(f, "base_fedora", return_value=False):
+                self.assertEqual(novaversao.forma(), novaversao.DEB)
+                self.assertTrue(novaversao.sou_eu(a(f.DEB, "faxina", "Faxina")))
+                self.assertFalse(novaversao.sou_eu(a(f.DEB, "vlc", "VLC")))
+            with mock.patch.object(f, "base_debian", return_value=True), \
+                    mock.patch.object(f, "base_fedora", return_value=True):
+                self.assertEqual(novaversao.forma(), novaversao.DEB)
+            with mock.patch.object(f, "base_debian", return_value=False), \
+                    mock.patch.object(f, "base_fedora", return_value=True):
+                self.assertEqual(novaversao.forma(), novaversao.RPM)
+                self.assertTrue(novaversao.sou_eu(a(f.RPM, "faxina", "Faxina")))
+                self.assertFalse(novaversao.sou_eu(a(f.DEB, "faxina", "Faxina")))
             caminho, dentro = self.appimage()
             with dentro:
                 self.assertTrue(novaversao.sou_eu(a(f.APPIMAGE, os.path.realpath(caminho), "Faxina")))
                 self.assertFalse(novaversao.sou_eu(a(f.DEB, "faxina", "Faxina")))
         self.assertFalse(novaversao.sou_eu(a(f.DEB, "faxina", "Faxina")))
+        self.assertIn('dnf5 install -y -- "$d/faxina.rpm"', novaversao.INSTALAR_RPM)
+        self.assertEqual(subprocess.run(["sh", "-n", "-c", novaversao.INSTALAR_RPM]).returncode, 0)
 
     def test_nao_volta_para_versao_antiga(self):
         self.lancar(versao="v0.0.1")

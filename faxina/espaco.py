@@ -133,6 +133,92 @@ def deb_instalado(caminho):
     return r.returncode == 0 and any(rodar(["dpkg", "--compare-versions", v, "ge", versao]).returncode == 0 for v in tem)
 
 
+def _comparar_segmento_rpm(a, b):
+    """Compara versões RPM sem epoch seguindo as regras de rpmvercmp (~, ^, números e letras)."""
+    i, j, na, nb = 0, 0, len(a), len(b)
+    while i < na or j < nb:
+        while i < na and not a[i].isalnum() and a[i] not in "~^":
+            i += 1
+        while j < nb and not b[j].isalnum() and b[j] not in "~^":
+            j += 1
+        if (i < na and a[i] == "~") or (j < nb and b[j] == "~"):
+            if i >= na or a[i] != "~":
+                return 1
+            if j >= nb or b[j] != "~":
+                return -1
+            i += 1
+            j += 1
+            continue
+        if (i < na and a[i] == "^") or (j < nb and b[j] == "^"):
+            if i >= na:
+                return -1
+            if j >= nb:
+                return 1
+            if a[i] != "^":
+                return 1
+            if b[j] != "^":
+                return -1
+            i += 1
+            j += 1
+            continue
+        if i >= na or j >= nb:
+            break
+        eh_num = a[i].isdigit()
+        si, sj = i, j
+        while i < na and a[i].isalnum() and a[i].isdigit() == eh_num:
+            i += 1
+        while j < nb and b[j].isalnum() and b[j].isdigit() == eh_num:
+            j += 1
+        pa, pb = a[si:i], b[sj:j]
+        if not pb:
+            return 1 if eh_num else -1
+        if eh_num:
+            pa, pb = pa.lstrip("0") or "0", pb.lstrip("0") or "0"
+            if len(pa) != len(pb):
+                return 1 if len(pa) > len(pb) else -1
+        if pa != pb:
+            return 1 if pa > pb else -1
+    if i >= na and j >= nb:
+        return 0
+    return 1 if i < na else -1
+
+
+def comparar_evr(a, b):
+    """Devolve -1, 0 ou 1 comparando duas strings [epoch:]versao[-release] do RPM."""
+    def separar(evr):
+        epoch, resto = evr.split(":", 1) if ":" in evr else ("0", evr)
+        versao, rel = resto.rsplit("-", 1) if "-" in resto else (resto, "")
+        return (int(epoch) if epoch.isdigit() else 0), versao, rel
+    ea, va, ra = separar(a)
+    eb, vb, rb = separar(b)
+    if ea != eb:
+        return 1 if ea > eb else -1
+    cmp_v = _comparar_segmento_rpm(va, vb)
+    if cmp_v != 0:
+        return cmp_v
+    return _comparar_segmento_rpm(ra, rb) if (ra or rb) else 0
+
+
+def rpm_instalado(caminho):
+    """Só vale se o pacote já estiver instalado na mesma versão ou mais nova."""
+    r = rodar(["rpm", "-qp", "--qf", "%{NAME}\t%{EVR}\n", "--", caminho])
+    campos = r.stdout.strip().split("\t")
+    if r.returncode != 0 or len(campos) < 2 or not campos[0]:
+        return False
+    pacote, evr = campos[0], campos[1]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", pacote):
+        return False
+    inst = rodar(["rpm", "-q", "--qf", "%{EVR}\n", "--", pacote])
+    if inst.returncode != 0:
+        return False
+    versoes = [x.strip() for x in inst.stdout.splitlines() if x.strip()]
+    if evr in versoes:
+        return True
+    if shutil.which("rpmdev-vercmp") and not any(x.startswith("-") for x in (evr, *versoes)):
+        return any(rodar(["rpmdev-vercmp", "--", v, evr]).returncode in (0, 11) for v in versoes)
+    return any(comparar_evr(v, evr) >= 0 for v in versoes)
+
+
 def esquecidos(pasta, agora=None):
     """Itens de Downloads que provavelmente não fazem mais falta."""
     agora, arquivos = agora or time.time(), []
@@ -151,6 +237,8 @@ def esquecidos(pasta, agora=None):
         if c in copias:
             achados.append(Arquivo(c, t, f"Cópia idêntica de {os.path.basename(copias[c])}"))
         elif c.lower().endswith(".deb") and deb_instalado(c):
+            achados.append(Arquivo(c, t, "O programa já está instalado"))
+        elif c.lower().endswith(".rpm") and rpm_instalado(c):
             achados.append(Arquivo(c, t, "O programa já está instalado"))
         elif agora - quando > ANTIGO and t >= 10**6 and not e_appimage(c):
             achados.append(Arquivo(c, t, "Baixado " + ha_quanto(agora - quando)))

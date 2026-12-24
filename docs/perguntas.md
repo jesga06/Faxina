@@ -22,7 +22,7 @@ Uma vez por dia, ao abrir, ele pergunta ao GitHub qual é a versão mais nova do
 
 ### Funciona no Fedora, no Arch ou no openSUSE?
 
-Não. Boa parte do Faxina conversa com o apt, que só existe na família do Debian. Preferi um programa que funcione direito em alguns sistemas a um que funcione pela metade em todos.
+No **Fedora com DNF5**, sim. Em Arch, openSUSE e outras famílias, ainda não — preferi suportar bem alguns sistemas a funcionar pela metade em todos.
 
 ### Por que não está na Flathub?
 

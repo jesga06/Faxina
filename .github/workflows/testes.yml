@@ -42,24 +42,55 @@ jobs:
           path: dist/
           retention-days: 14
 
+  montar-rpm:
+    name: Pacote .rpm (Fedora)
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Ferramentas
+        run: dnf5 install -y -q python3-gobject gtk4 libadwaita glib2 polkit qpdf rpm-build tar >/dev/null
+      - name: Carimbar a versão
+        if: inputs.versao != ''
+        env:
+          VERSAO: ${{ inputs.versao }}
+        run: bash ferramentas/carimbar.sh "$VERSAO"
+      - name: Testes da lógica e pacote .rpm
+        run: |
+          bash empacotar.sh --so-montar
+          rpms=(dist/faxina-*.noarch.rpm)
+          [ "${#rpms[@]}" -eq 1 ] && mv -- "${rpms[0]}" dist/faxina.rpm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pacote-rpm
+          path: dist/faxina.rpm
+          retention-days: 14
+
   abrir:
     name: Abre no ${{ matrix.nome }} (.${{ matrix.formato }})
-    needs: montar
+    needs: [montar, montar-rpm]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        sistema: ["ubuntu:24.04", "debian:13", "linuxmintd/mint22-amd64"]
-        formato: [deb, appimage]
         include:
-          - { sistema: "ubuntu:24.04", nome: "Ubuntu 24.04" }
-          - { sistema: "debian:13", nome: "Debian 13" }
-          - { sistema: "linuxmintd/mint22-amd64", nome: "Linux Mint 22" }
+          - { sistema: "ubuntu:24.04", nome: "Ubuntu 24.04", formato: "deb" }
+          - { sistema: "ubuntu:24.04", nome: "Ubuntu 24.04", formato: "appimage" }
+          - { sistema: "debian:13", nome: "Debian 13", formato: "deb" }
+          - { sistema: "debian:13", nome: "Debian 13", formato: "appimage" }
+          - { sistema: "linuxmintd/mint22-amd64", nome: "Linux Mint 22", formato: "deb" }
+          - { sistema: "linuxmintd/mint22-amd64", nome: "Linux Mint 22", formato: "appimage" }
+          - { sistema: "fedora:latest", nome: "Fedora", formato: "rpm" }
+          - { sistema: "fedora:latest", nome: "Fedora", formato: "appimage" }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: pacotes
+          path: dist/
+      - uses: actions/download-artifact@v8
+        with:
+          name: pacote-rpm
           path: dist/
       - name: Instalar, abrir e passar por todas as telas
         run: docker run --rm -v "$PWD:/faxina" "${{ matrix.sistema }}" bash /faxina/ferramentas/testar-instalado.sh ${{ matrix.formato }}

@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 
 from . import config, limpeza
-from .fontes import APPIMAGE, DEB, LOCAL, rodar
+from .fontes import APPIMAGE, DEB, LOCAL, RPM, rodar
 
 CONFIGURACOES, DADOS, CACHE, SERVICO, INICIO = "Configurações", "Dados", "Cache", "Serviço", "Inicialização"
 
@@ -68,7 +68,7 @@ def executa(caminho, arquivos):
 
 def procurar(app, instalados=()):
     """Sobras prováveis. Nomes usados também por outro aplicativo instalado são descartados."""
-    if app.tipo not in (DEB, APPIMAGE, LOCAL):
+    if app.tipo not in (DEB, RPM, APPIMAGE, LOCAL):
         return []  # Flatpak e Snap têm pasta própria, tratada na remoção
     de_outros = set()
     for outro in instalados:
@@ -93,7 +93,7 @@ def procurar(app, instalados=()):
         for caminho, tipo in CONHECIDAS.get(n, []):
             juntar(casa(caminho), tipo)
 
-    arquivos = [app.id, *app.atalhos] if app.tipo != DEB else []
+    arquivos = [app.id, *app.atalhos] if app.tipo not in (DEB, RPM) else []
     for c in glob.glob(casa(".config/systemd/user/*.service")):
         unidade = os.path.basename(c)
         if unidade.removesuffix(".service").casefold() in meus or executa(c, arquivos):
