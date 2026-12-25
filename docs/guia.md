@@ -18,7 +18,7 @@ Marque o que quer limpar e clique em **Limpar selecionados**. Antes de qualquer 
 
 ![Revisão antes de apagar](imagens/revisao.png)
 
-Na dúvida, fique com o que já vem marcado. A [lista completa do que cada categoria apaga](o-que-e-apagado.md) está em outra página.
+Na janela de revisão, dá para desmarcar itens individuais dentro de cada categoria (exceto as que o sistema limpa em bloco). Na dúvida, fique com o que já vem marcado. A [lista completa do que cada categoria apaga](o-que-e-apagado.md) está em outra página.
 
 ## Espaço
 
