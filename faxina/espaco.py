@@ -336,6 +336,8 @@ def para_lixeira(caminho):
         raise Falha("Só dá para apagar arquivos da sua pasta pessoal.")
     if limpeza.e_protegido(caminho, config.protegidas()):
         raise Falha("Este arquivo está em uma pasta protegida nas Preferências.")
+    if limpeza.e_remoto(caminho) or limpeza.tem_montagem(caminho):
+        raise Falha("Este arquivo está em uma pasta remota ou na nuvem. O Faxina não apaga arquivos remotos.")
     antes = anotados_na_lixeira()
     r = rodar(["gio", "trash", "--", caminho], tempo=600)
     if os.path.lexists(caminho):

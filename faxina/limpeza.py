@@ -98,13 +98,16 @@ def pasta_lixeira():
 
 
 def ocupado(caminho):
-    """Espaço em disco de um arquivo ou pasta, sem seguir links."""
+    """Espaço em disco de um arquivo ou pasta, sem seguir links nem descer em montagens remotas."""
+    if e_remoto(caminho):
+        return 0
     try:
         total = os.lstat(caminho).st_blocks * 512
     except OSError:
         return 0
     if os.path.isdir(caminho) and not os.path.islink(caminho):
         for pasta, subpastas, arquivos in os.walk(caminho):
+            subpastas[:] = [s for s in subpastas if not e_remoto(os.path.join(pasta, s))]
             for nome in subpastas + arquivos:
                 try:
                     total += os.lstat(os.path.join(pasta, nome)).st_blocks * 512
@@ -151,7 +154,7 @@ def alvos(cat):
 
 
 def mantivel(caminho):
-    return not os.path.basename(caminho).startswith(CACHE_MANTIDO) and not os.path.ismount(caminho)
+    return not os.path.basename(caminho).startswith(CACHE_MANTIDO) and not os.path.ismount(caminho) and not e_remoto(caminho)
 
 
 # ---------- pastas protegidas ----------
@@ -521,15 +524,59 @@ def itens(cat):
     return sorted(achados, key=lambda i: (-i.tamanho, i.nome.casefold()))
 
 
+# Sistemas de arquivos remotos ou em nuvem que nunca devem ser varridos nem apagados.
+REMOTOS = {
+    "nfs", "nfs4", "cifs", "smb3", "smbfs", "ncpfs",
+    "fuse.rclone", "fuse.sshfs", "sshfs", "fuse.s3fs", "fuse.davfs", "davfs",
+    "fuse.gvfsd-fuse", "fuse.curlftpfs", "fuse.gcsfuse", "fuse.webdav", "fuse.onedrive",
+}
+
+
+def ler_montagens(montados="/proc/self/mounts"):
+    """Lista (ponto, tipo, origem) com escapes octais decodificados."""
+    achadas = []
+    try:
+        with open(montados, encoding="utf-8", errors="replace") as arq:
+            for linha in arq:
+                c = linha.split(" ")
+                if len(c) < 3:
+                    continue
+                ponto = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), c[1])
+                achadas.append((ponto, c[2], c[0]))
+    except OSError:
+        return []
+    return achadas
+
+
+def _montagem_mais_proxima(caminho, montados="/proc/self/mounts"):
+    real, melhor = os.path.realpath(caminho), ("", "")
+    for ponto, tipo, _ in ler_montagens(montados):
+        base = ponto.rstrip("/")
+        if (real == ponto or real.startswith(base + "/")) and len(ponto) >= len(melhor[0]):
+            melhor = (ponto, tipo)
+    return melhor
+
+
+def tipo_do_sistema(caminho, montados="/proc/self/mounts"):
+    """Sistema de arquivos do ponto de montagem mais próximo."""
+    return _montagem_mais_proxima(caminho, montados)[1]
+
+
+def ponto_remoto(caminho, montados="/proc/self/mounts"):
+    """Ponto de montagem remoto que contém `caminho`, ou string vazia."""
+    ponto, tipo = _montagem_mais_proxima(caminho, montados)
+    return ponto if tipo in REMOTOS else ""
+
+
+def e_remoto(caminho, montados="/proc/self/mounts"):
+    """Verdadeiro quando `caminho` é ou está dentro de uma montagem remota/nuvem."""
+    return bool(ponto_remoto(caminho, montados))
+
+
 def tem_montagem(pasta, montados="/proc/self/mounts"):
     """Um pendrive ou uma nuvem montada dentro da pasta seria esvaziada junto com ela."""
     real = os.path.realpath(pasta)
-    try:
-        with open(montados, encoding="utf-8", errors="replace") as arq:
-            pontos = [re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), x.split(" ")[1]) for x in arq if x.count(" ") > 2]
-    except OSError:
-        return False
-    return any(p == real or p.startswith(real + os.sep) for p in pontos)
+    return any(p == real or p.startswith(real + os.sep) for p, _, _ in ler_montagens(montados))
 
 
 def _destravar(topo):
@@ -545,7 +592,9 @@ def _destravar(topo):
 
 
 def apagar(caminho):
-    """Apaga um item sem seguir links. Devolve False se sobrou algo."""
+    """Apaga um item sem seguir links nem mexer em montagens. Devolve False se sobrou algo."""
+    if e_remoto(caminho):
+        return False
     try:
         if os.path.isdir(caminho) and not os.path.islink(caminho):
             if tem_montagem(caminho):

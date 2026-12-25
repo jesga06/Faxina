@@ -4,7 +4,6 @@
 import errno
 import hashlib
 import os
-import re
 import secrets
 import stat
 from dataclasses import dataclass, field
@@ -37,17 +36,7 @@ class Plano:
 
 def tipo_do_sistema(caminho, montados="/proc/self/mounts"):
     """Sistema de arquivos do ponto de montagem mais próximo."""
-    real, melhor = os.path.realpath(caminho), ("", "")
-    try:
-        with open(montados, encoding="utf-8", errors="replace") as arq:
-            for linha in arq:
-                c = linha.split(" ")
-                ponto = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), c[1])
-                if (real == ponto or real.startswith(ponto.rstrip("/") + "/")) and len(ponto) >= len(melhor[0]):
-                    melhor = (ponto, c[2])
-    except (OSError, IndexError):
-        pass
-    return melhor[1]
+    return limpeza.tipo_do_sistema(caminho, montados)
 
 
 def no_usb(caminho):
@@ -80,6 +69,8 @@ def planejar(escolhidos):
             raise Falha("Só dá para triturar o que está na sua pasta pessoal ou em um pendrive.")
         if limpeza.e_protegido(c, protegidas):
             raise Falha(f"{nome} está em uma pasta protegida nas Preferências.")
+        if limpeza.e_remoto(real):
+            raise Falha(f"{nome} está em uma pasta remota ou na nuvem. O Faxina não tritura arquivos remotos.")
         if os.path.isdir(c):
             plano.pastas.append(c)
             for raiz, subpastas, nomes in os.walk(c):
