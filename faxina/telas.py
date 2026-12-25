@@ -106,7 +106,8 @@ class Limpeza(Adw.Bin):
         super().__init__()
         self.janela = janela
         self.tamanhos = {}
-        self.caixas, self.valores = {}, {}
+        self.contagens = {}
+        self.caixas, self.valores, self.linhas = {}, {}, {}
         tudo = coluna(22)
 
         topo = coluna(6, margin_top=10)
@@ -140,8 +141,9 @@ class Limpeza(Adw.Bin):
             if ativa:
                 visiveis[c.grupo] += 1
             corpos[c.grupo].append(linha)
-            self.caixas[c.id], self.valores[c.id] = caixa, valor
-        for nome, secao in secoes.items():
+            self.caixas[c.id], self.valores[c.id], self.linhas[c.id] = caixa, valor, linha
+        self.secoes = secoes
+        for nome, secao in self.secoes.items():
             secao.set_visible(visiveis[nome] > 0)
 
         pe = coluna(12, halign=Gtk.Align.CENTER)
@@ -163,40 +165,55 @@ class Limpeza(Adw.Bin):
         self.pilha.add_named(cena, "faxina")
         self.set_child(self.pilha)
 
+    def _tem_itens(self, cat_id):
+        if cat_id == "configs_deb":
+            return self.contagens.get(cat_id, 0) > 0
+        return self.tamanhos.get(cat_id, 0) > 0
+
     def carregar(self, depois=None, falhou=None):
-        def pronto(tamanhos, erro):
+        def pronto(resultado, erro):
             if erro:
                 self.resumo.set_label("Não foi possível calcular")
                 self.janela.anotar(erro)
                 if falhou:
                     falhou()
                 return
+            tamanhos, contagens = resultado
             self.tamanhos = tamanhos
-            for chave, valor in self.valores.items():
-                valor.set_label(tamanho(tamanhos[chave]))
+            self.contagens = contagens
+            for c in limpeza.CATEGORIAS:
+                self.linhas[c.id].set_visible(limpeza.disponivel(c.id))
+                if c.id == "configs_deb":
+                    n = contagens.get(c.id, 0)
+                    self.valores[c.id].set_label("1 pacote" if n == 1 else f"{n} pacotes")
+                else:
+                    self.valores[c.id].set_label(tamanho(tamanhos[c.id]))
+            for nome, secao in self.secoes.items():
+                secao.set_visible(any(limpeza.disponivel(c.id) for c in limpeza.CATEGORIAS if c.grupo == nome))
             self.somar()
             self.janela.telas["visao"].mostrar_limpeza(tamanhos)
             if depois:
                 depois(tamanhos)
-        em_segundo_plano(limpeza.medir, pronto)
+        em_segundo_plano(limpeza.medir_com_contagens, pronto)
 
     def escolhidas(self):
-        return [c for c in limpeza.CATEGORIAS if self.caixas[c.id].get_active()]
+        return [c for c in limpeza.CATEGORIAS if self.linhas[c.id].get_visible() and self.caixas[c.id].get_active()]
 
     def somar(self):
         if not self.tamanhos:
             return
         escolhidas = self.escolhidas()
         soma = sum(self.tamanhos[c.id] for c in escolhidas)
+        tem_algo = any(self._tem_itens(c.id) for c in escolhidas)
         self.total.set_label(tamanho(soma))
         n = len(escolhidas)
         self.resumo.set_label("Nada selecionado" if not n else "1 categoria selecionada" if n == 1
                               else f"{n} categorias selecionadas")
-        self.botao.set_sensitive(soma > 0 and not self.janela.ocupado)
+        self.botao.set_sensitive(tem_algo and not self.janela.ocupado)
 
     def confirmar(self):
         # Categorias vazias ficam de fora, para não pedir senha à toa.
-        escolhidas = [c for c in self.escolhidas() if self.tamanhos.get(c.id)]
+        escolhidas = [c for c in self.escolhidas() if self._tem_itens(c.id)]
         if not escolhidas or self.janela.ocupado:
             return
         self.janela.esperar(True)
@@ -216,10 +233,13 @@ class Limpeza(Adw.Bin):
         partes = []
         for c, itens in grupos:
             linhas_ = [(i.nome, "\n".join(x for x in (i.detalhe, i.local) if x), fontes.tamanho_legivel(i.tamanho)) for i in itens]
+            valor_grupo = ("1 pacote" if len(itens) == 1 else f"{len(itens)} pacotes") if c.id == "configs_deb" else tamanho(sum(i.tamanho for i in itens))
             partes.append((c.icone, c.nome, "1 item" if len(itens) == 1 else f"{len(itens)} itens",
-                           tamanho(sum(i.tamanho for i in itens)), linhas_))
-        return janela_de_revisao(self.janela, f"Libera {tamanho(soma)}. Abra cada categoria para ver os itens.", partes, aviso,
-                                 f"Apagar {tamanho(soma)}", lambda: self.limpar(grupos, soma))
+                           valor_grupo, linhas_))
+        resumo = (f"Libera {tamanho(soma)}. Abra cada categoria para ver os itens." if soma or not any(c.id == "configs_deb" for c, _ in grupos)
+                  else "Remove configurações residuais de pacotes já desinstalados. Abra a categoria para ver os itens.")
+        rotulo = f"Apagar {tamanho(soma)}" if soma else "Limpar selecionados"
+        return janela_de_revisao(self.janela, resumo, partes, aviso, rotulo, lambda: self.limpar(grupos, soma))
 
     def varrer(self, grupos):
         """Troca a lista pela vassoura enquanto a limpeza acontece."""

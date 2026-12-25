@@ -21,8 +21,8 @@ APPS = [
 ]
 
 
-def _item(nome, detalhe, tamanho, onde):
-    return limpeza.Item(nome, detalhe, tamanho, [], onde)
+def _item(nome, detalhe, tamanho, onde, dados=()):
+    return limpeza.Item(nome, detalhe, tamanho, [], onde, dados)
 
 
 ITENS = {
@@ -35,7 +35,8 @@ ITENS = {
                 _item("libreoffice-core", "Versão 25.8.3", 74 * MB, "/var/cache/apt/archives/libreoffice-core_25.8.3_amd64.deb")],
     "sobras": [_item("linux-image-6.8.0-79-generic", "Versão 6.8.0-79", 148 * MB, "")],
     "configs_deb": [_item("vlc", "Versão 3.0.21-1", 0, "/var/lib/dpkg/info")],
-    "flatpak_sobras": [_item("GNOME Application Platform 46", "Ramo 46 (sistema)", 812 * MB, "org.gnome.Platform/x86_64/46")],
+    "flatpak_sobras": [_item("GNOME Application Platform 46", "Ramo 46 (sistema)", 812 * MB, "org.gnome.Platform/x86_64/46",
+                             dados=("system", "org.gnome.Platform", "46"))],
     "snaps": [_item("blender", "Versão 4.2, revisão 5011", 350 * MB, "/var/lib/snapd/snaps/blender_5011.snap")],
     "externa": [_item("Aula gravada.mp4", "Estava em /media/ana/PENDRIVE", 890 * MB, "/media/ana/PENDRIVE/.Trash-1000/files/Aula gravada.mp4")],
     "programas": [_item("VLC", "Só a lista de recentes", 2048, "~/.config/vlc")], "terminal": [_item("Terminal (bash)", "", 24576, "~/.bash_history")],

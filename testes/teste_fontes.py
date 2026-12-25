@@ -2502,6 +2502,132 @@ class PacotesOrfaos(unittest.TestCase):
             achados = limpeza.flatpak_sobras()
         self.assertEqual(achados[0], ("org.gnome.Platform", "46", "GNOME 46", 800_000_000, "system"))
 
+    def test_m9_configs_deb_status_e_regex(self):
+        saida = (
+            "rc \tvlc:amd64\t3.0.21\n"
+            "rc\tlibbar\t2.0\n"
+            "rcR\tquebrado\t1.0\n"
+            "rc \tbad:-arch\t1.0\n"
+            "rc \tbad:amd64-\t1.0\n"
+            "rc \tbad:--\t1.0\n"
+            "rc \tgood:arm-linux\t1.0\n"
+        )
+        with mock.patch.object(f, "base_debian", return_value=True), \
+                mock.patch.object(f, "base_arch", return_value=False), \
+                mock.patch.object(limpeza.shutil, "which", return_value="/usr/bin/dpkg-query"), \
+                mock.patch.object(limpeza, "rodar", return_value=resposta(0, saida)):
+            self.assertEqual(limpeza.configs_deb(), {"vlc:amd64": "3.0.21", "libbar": "2.0", "good:arm-linux": "1.0"})
+
+    def test_m9_comando_raiz_snaps_e_configs_vazios(self):
+        with mock.patch.object(f, "base_fedora", return_value=False), \
+                mock.patch.object(f, "base_debian", return_value=True), \
+                mock.patch.object(f, "base_arch", return_value=False):
+            c_ruins = limpeza.comando_raiz({"snaps"}, snaps=[("--", "9"), ("-x", "1"), ("core22",), ("core22", "9", "extra"), "impar"])
+            self.assertEqual(c_ruins, [])
+            c_misto = limpeza.comando_raiz({"snaps"}, snaps=[("--", "9"), ("-x", "1"), ("core22", "x12")])
+            self.assertEqual(c_misto[-3:], ["faxina", "core22", "x12"])
+            self.assertEqual(subprocess.run(["sh", "-n", "-c", c_misto[3]], check=False).returncode, 0)
+            self.assertEqual(limpeza.comando_raiz({"configs_deb"}, configs=[]), [])
+            self.assertEqual(limpeza.comando_raiz({"configs_deb"}, configs=["; rm -rf /"]), [])
+            c_so_snap = limpeza.comando_raiz({"snaps", "configs_deb"}, snaps=[("core22", "9")], configs=[])
+            self.assertNotIn("--", c_so_snap[4:])
+            self.assertNotIn("dpkg --purge", c_so_snap[3])
+            c_so_deb = limpeza.comando_raiz({"snaps", "configs_deb"}, snaps=[("--", "1")], configs=["libfoo"])
+            self.assertNotIn("--", c_so_deb[4:])
+            self.assertNotIn("snap remove", c_so_deb[3])
+            self.assertEqual(c_so_deb[-2:], ["faxina", "libfoo"])
+            with mock.patch.object(limpeza, "configs_deb", return_value={}), \
+                    mock.patch.object(limpeza, "rodar") as rodar:
+                self.assertEqual(limpeza.limpar({"configs_deb": [limpeza.Item("libfoo", "", 0)]}), 0)
+                rodar.assert_not_called()
+
+    def test_m9_flatpak_cancel_antes_de_lixeira_e_drift(self):
+        fp_item = limpeza.Item("GNOME 46", "", 10, onde="org.gnome.Platform", dados=("system", "org.gnome.Platform", "46"))
+        with mock.patch.object(limpeza, "flatpak_sobras", return_value=[("org.gnome.Platform", "46", "GNOME 46", 10, "system")]), \
+                mock.patch.object(limpeza, "rodar", return_value=resposta(126)) as rodar, \
+                mock.patch.object(limpeza, "apagar") as apagar:
+            self.assertRaises(f.Cancelado, limpeza.limpar, {
+                "lixeira": [limpeza.Item("a", "", 1, ["/nada"])],
+                "flatpak_sobras": [fp_item],
+            })
+            rodar.assert_called_once_with(["flatpak", "uninstall", "--unused", "-y", "--noninteractive", "--system"], tempo=None)
+            apagar.assert_not_called()
+        with mock.patch.object(limpeza, "flatpak_sobras", return_value=[
+                ("org.gnome.Platform", "46", "GNOME 46", 10, "system"),
+                ("org.kde.Platform", "6.7", "KDE 6.7", 10, "system")]), \
+                mock.patch.object(limpeza, "rodar") as rodar, \
+                mock.patch.object(limpeza, "apagar") as apagar:
+            self.assertRaisesRegex(f.Falha, "mudou", limpeza.limpar, {
+                "lixeira": [limpeza.Item("a", "", 1, ["/nada"])],
+                "flatpak_sobras": [fp_item],
+            })
+            rodar.assert_not_called()
+            apagar.assert_not_called()
+        with mock.patch.object(limpeza, "rodar") as rodar:
+            self.assertRaisesRegex(f.Falha, "inválida", limpeza.limpar, {"flatpak_sobras": [limpeza.Item("x", "", 1)]})
+            rodar.assert_not_called()
+        with mock.patch.object(limpeza, "flatpak_sobras", return_value=[]), \
+                mock.patch.object(limpeza, "rodar") as rodar:
+            self.assertEqual(limpeza.limpar({"flatpak_sobras": [fp_item]}), 0)
+            rodar.assert_not_called()
+
+    def test_m9_flatpak_multiarch_prefixo_custom_pinned_e_rc1(self):
+        for marcador in ("are pinned", "is pinned", "estão fixados", "é fixado", "see flatpak-pin(1)"):
+            saida_pin = f" 1.  org.gnome.Platform  46  r\n{marcador}\n 2.  org.kde.Platform  6.7  r\n"
+            self.assertEqual(limpeza.interpretar_flatpak_nao_usados(saida_pin), [("org.gnome.Platform", "46")], marcador)
+        lista = (
+            "runtime/org.gnome.Platform/x86_64/46\tGNOME 46\t800.0 MB\tsystem\n"
+            "org.gnome.Platform/i386/46\tGNOME 46\t200.0 MB\tsystem\n"
+            "org.gnome.Platform/x86_64/46\tGNOME 46\t50.0 MB\tcustom\n"
+        )
+        saida = " 1.  org.gnome.Platform  46  r\n"
+        with mock.patch.object(limpeza.shutil, "which", return_value="/usr/bin/flatpak"), \
+                mock.patch.object(limpeza, "rodar", return_value=resposta(0, lista)), \
+                mock.patch.object(limpeza, "_rodar_recusando", side_effect=[resposta(0, "Nothing unused\n"), resposta(1, saida)]):
+            achados = limpeza.flatpak_sobras()
+        self.assertEqual(achados, [("org.gnome.Platform", "46", "GNOME 46", 1_000_000_000, "system")])
+        with mock.patch.object(limpeza.shutil, "which", return_value="/usr/bin/flatpak"), \
+                mock.patch.object(limpeza, "rodar", return_value=resposta(0, "")), \
+                mock.patch.object(limpeza, "_rodar_recusando", return_value=resposta(124, "", "timeout")):
+            self.assertRaises(f.Falha, limpeza.flatpak_sobras, True)
+        with mock.patch.object(limpeza.shutil, "which", return_value="/usr/bin/flatpak"), \
+                mock.patch.object(limpeza, "rodar", return_value=resposta(0, "")), \
+                mock.patch.object(limpeza, "_rodar_recusando", return_value=resposta(1, "", "erro")):
+            self.assertRaises(f.Falha, limpeza.flatpak_sobras, True)
+
+    def test_m9_rodar_recusando_env_input_e_timeout(self):
+        with mock.patch.object(limpeza.subprocess, "run", return_value=resposta(0, "ok")) as run:
+            self.assertEqual(limpeza._rodar_recusando(["flatpak", "uninstall"]).returncode, 0)
+            kwargs = run.call_args.kwargs
+            self.assertEqual(kwargs["input"], "n\n" * 5)
+            self.assertEqual(kwargs["env"]["LC_ALL"], "C.UTF-8")
+            self.assertEqual(kwargs["env"]["LANGUAGE"], "")
+        with mock.patch.object(limpeza.subprocess, "run", side_effect=subprocess.TimeoutExpired(["flatpak"], 1)):
+            self.assertEqual(limpeza._rodar_recusando(["flatpak"], tempo=1).returncode, 124)
+
+    def test_m9_medir_pula_indisponivel_e_conta_configs_deb(self):
+        chamadas = []
+
+        def falso_itens(cat_id):
+            chamadas.append(cat_id)
+            if cat_id == "configs_deb":
+                return [limpeza.Item("vlc", "Versão 3.0", 0)]
+            return []
+
+        def falso_disponivel(cat_id):
+            return cat_id != "snaps"
+
+        with mock.patch.object(limpeza, "disponivel", side_effect=falso_disponivel), \
+                mock.patch.object(limpeza, "itens", side_effect=falso_itens):
+            tamanhos, contagens = limpeza.medir_com_contagens()
+        self.assertEqual(set(tamanhos), {c.id for c in limpeza.CATEGORIAS})
+        self.assertNotIn("snaps", chamadas)
+        self.assertEqual(tamanhos["snaps"], 0)
+        self.assertEqual(contagens["snaps"], 0)
+        self.assertEqual((tamanhos["configs_deb"], contagens["configs_deb"]), (0, 1))
+        from faxina import demonstracao
+        self.assertEqual(demonstracao.ITENS["flatpak_sobras"][0].dados, ("system", "org.gnome.Platform", "46"))
+
 
 if __name__ == "__main__":
     unittest.main()

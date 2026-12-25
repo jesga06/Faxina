@@ -72,8 +72,11 @@ COMANDOS_RAIZ = {
     "falhas": "/usr/bin/find /var/crash -xdev -mindepth 1 -maxdepth 1 -type f -delete || r=1",
     "registros": "/usr/bin/journalctl --vacuum-time=7d || r=1",
 }
-NOME_DEB = re.compile(r"^[a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?$")
+NOME_DEB = re.compile(r"^[a-z0-9][a-z0-9+.-]*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?$")
+NOME_SNAP = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+REV_SNAP = re.compile(r"^x?\d+$")
 REF_FLATPAK = re.compile(r"^[A-Za-z0-9._-]+$")
+MARCAS_FIXADO = ("are pinned", "is pinned", "estão fixados", "é fixado", "flatpak-pin")
 COMANDOS_RAIZ_ARCH = {
     "sobras": arch.TIRAR_SOBRAS,
     "pacotes": "/usr/bin/pacman -Sc --noconfirm || r=1",
@@ -260,8 +263,8 @@ def interpretar_snaps(saida):
     achados = []
     for linha in saida.splitlines()[1:]:
         c = linha.split()
-        if len(c) >= 6 and "disabled" in c[-1].split(",") and re.fullmatch(r"[a-z0-9][a-z0-9_-]*", c[0]) \
-                and re.fullmatch(r"x?\d+", c[2]):
+        if len(c) >= 6 and "disabled" in c[-1].split(",") and NOME_SNAP.fullmatch(c[0]) \
+                and REV_SNAP.fullmatch(c[2]):
             achados.append((c[0], c[1], c[2]))
     return achados
 
@@ -291,17 +294,20 @@ def configs_deb(levantar=False):
     achados = {}
     for linha in r.stdout.splitlines():
         partes = linha.split("\t")
-        if len(partes) >= 3 and partes[0].startswith("rc") and NOME_DEB.fullmatch(partes[1]):
+        if len(partes) >= 3 and len(partes[0]) >= 2 and partes[0][:2] == "rc" \
+                and (len(partes[0]) == 2 or partes[0][2] == " ") and NOME_DEB.fullmatch(partes[1]):
             achados[partes[1]] = partes[2]
     return achados
 
 
 def _rodar_recusando(args, tempo=30):
     """Executa uma simulação interativa respondendo sempre 'n'."""
-    env = dict(os.environ, LC_ALL="C.UTF-8")
+    env = dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="")
     try:
-        return subprocess.run(args, input="n\n", capture_output=True, text=True, errors="replace", env=env, timeout=tempo, check=False)
-    except (FileNotFoundError, PermissionError, subprocess.TimeoutExpired):
+        return subprocess.run(args, input="n\n" * 5, capture_output=True, text=True, errors="replace", env=env, timeout=tempo, check=False)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", "")
+    except (FileNotFoundError, PermissionError):
         return subprocess.CompletedProcess(args, 127, "", "")
 
 
@@ -309,7 +315,8 @@ def interpretar_flatpak_nao_usados(saida):
     """Lê [(id, branch)] da listagem de `flatpak uninstall --unused`, ignorando fixados."""
     achados = []
     for linha in saida.splitlines():
-        if "are pinned" in linha:
+        baixa = linha.casefold()
+        if any(marca in baixa for marca in MARCAS_FIXADO):
             break
         m = re.match(r"^\s*\d+\.\s+(\S+)\s+(\S+)\s+r(?:\s|$)", linha)
         if m and REF_FLATPAK.fullmatch(m[1]) and REF_FLATPAK.fullmatch(m[2]):
@@ -317,7 +324,7 @@ def interpretar_flatpak_nao_usados(saida):
     return list(dict.fromkeys(achados))
 
 
-def flatpak_sobras():
+def flatpak_sobras(levantar=False):
     """Lista [(id, branch, nome, bytes, escopo)] de runtimes Flatpak sem uso."""
     if not shutil.which("flatpak"):
         return []
@@ -327,16 +334,29 @@ def flatpak_sobras():
         for linha in r_lista.stdout.splitlines():
             p = linha.split("\t")
             if len(p) >= 4 and "/" in p[0]:
-                ref_partes = p[0].split("/")
+                ref = p[0].removeprefix("runtime/")
+                ref_partes = ref.split("/")
+                if len(ref_partes) < 2:
+                    continue
                 ident, branch = ref_partes[0], ref_partes[-1]
-                esc_ = "user" if p[3].strip() == "user" else "system"
-                tamanhos[(ident, branch, esc_)] = (p[1] or ident, fontes.tamanho_em_bytes(p[2]))
+                esc_ = p[3].strip()
+                if esc_ not in ("user", "system"):
+                    continue
+                chave = (ident, branch, esc_)
+                tam = fontes.tamanho_em_bytes(p[2])
+                if chave in tamanhos:
+                    tamanhos[chave] = (tamanhos[chave][0], tamanhos[chave][1] + tam)
+                else:
+                    tamanhos[chave] = (p[1] or ident, tam)
     achados = []
     for esc_ in ("user", "system"):
         r = _rodar_recusando(["flatpak", "uninstall", "--unused", f"--{esc_}"])
-        if r.returncode != 0 and "Nothing unused" not in (r.stdout + r.stderr):
+        nao_usados = interpretar_flatpak_nao_usados(r.stdout)
+        if r.returncode != 0 and not (r.returncode == 1 and nao_usados) and "Nothing unused" not in (r.stdout + r.stderr):
+            if levantar:
+                raise Falha("Não deu para conferir os runtimes Flatpak. " + resumo_erro(r))
             continue
-        for ident, branch in interpretar_flatpak_nao_usados(r.stdout):
+        for ident, branch in nao_usados:
             nome, tam = tamanhos.get((ident, branch, esc_), (ident, 0))
             achados.append((ident, branch, nome, tam, esc_))
     return achados
@@ -652,8 +672,21 @@ def apagar(caminho):
     return not os.path.lexists(caminho)
 
 
+def medir_com_contagens():
+    tamanhos, contagens = {}, {}
+    for c in CATEGORIAS:
+        if not disponivel(c.id):
+            tamanhos[c.id] = 0
+            contagens[c.id] = 0
+            continue
+        achados = itens(c.id)
+        tamanhos[c.id] = sum(i.tamanho for i in achados)
+        contagens[c.id] = len(achados)
+    return tamanhos, contagens
+
+
 def medir():
-    return {c.id: sum(i.tamanho for i in itens(c.id)) for c in CATEGORIAS}
+    return medir_com_contagens()[0]
 
 
 def comando_raiz(ids, snaps=(), configs=()):
@@ -662,15 +695,28 @@ def comando_raiz(ids, snaps=(), configs=()):
     tabela = {**COMANDOS_RAIZ, **(COMANDOS_RAIZ_ARCH if fontes.base_arch() else COMANDOS_RAIZ_FEDORA if fedora else {})}
     if fedora or fontes.base_arch():
         tabela.pop("configs_deb", None)
-    partes = [tabela[i] for i in COMANDOS_RAIZ if i in ids and i in tabela]
+    snaps_validos = [
+        (par[0], par[1]) for par in snaps
+        if isinstance(par, (tuple, list)) and len(par) == 2
+        and isinstance(par[0], str) and isinstance(par[1], str)
+        and NOME_SNAP.fullmatch(par[0]) and REV_SNAP.fullmatch(par[1])
+    ] if "snaps" in ids and "snaps" in tabela else []
+    configs_validos = [
+        p for p in configs if isinstance(p, str) and NOME_DEB.fullmatch(p)
+    ] if "configs_deb" in ids and "configs_deb" in tabela else []
+    ativas = set(ids)
+    if not snaps_validos:
+        ativas.discard("snaps")
+    if not configs_validos:
+        ativas.discard("configs_deb")
+    partes = [tabela[i] for i in COMANDOS_RAIZ if i in ativas and i in tabela]
     argumentos = []
-    if "snaps" in ids:
-        argumentos += [x for par in snaps for x in par]
-    if "configs_deb" in ids and "configs_deb" in tabela:
-        validos = [p for p in configs if NOME_DEB.fullmatch(p)]
-        if "snaps" in ids:
+    if "snaps" in ativas and "snaps" in tabela:
+        argumentos += [x for par in snaps_validos for x in par]
+    if "configs_deb" in ativas and "configs_deb" in tabela:
+        if "snaps" in ativas and "snaps" in tabela:
             argumentos.append("--")
-        argumentos += validos
+        argumentos += configs_validos
     preparo = "trap '' PIPE; r=0; " if fedora or fontes.base_arch() else "trap '' PIPE; export DEBIAN_FRONTEND=noninteractive; r=0; "
     return ["pkexec", "/bin/sh", "-c", preparo + "; ".join(partes) + "; exit $r", "faxina", *argumentos] if partes else []
 
@@ -684,10 +730,32 @@ def limpar(escolhidos):
     if "configs_deb" in escolhidos:
         if not nomes_configs or any(not NOME_DEB.fullmatch(n) for n in nomes_configs):
             raise Falha("A lista de configurações residuais é inválida. Tente de novo.")
-        if set(configs_deb(levantar=True)) - set(nomes_configs):
+        atuais_configs = set(configs_deb(levantar=True))
+        if atuais_configs - set(nomes_configs):
             raise Falha("A lista de configurações residuais mudou desde a revisão. Tente de novo.")
+        nomes_configs = [n for n in nomes_configs if n in atuais_configs]
+    flatpak_escopos = {}
+    if "flatpak_sobras" in escolhidos:
+        for i in escolhidos.get("flatpak_sobras", []):
+            if len(i.dados) != 3 or i.dados[0] not in ("user", "system") \
+                    or not isinstance(i.dados[1], str) or not isinstance(i.dados[2], str) \
+                    or not REF_FLATPAK.fullmatch(i.dados[1]) or not REF_FLATPAK.fullmatch(i.dados[2]):
+                raise Falha("A lista de runtimes Flatpak é inválida. Tente de novo.")
+            flatpak_escopos.setdefault(i.dados[0], set()).add((i.dados[1], i.dados[2]))
+        if flatpak_escopos:
+            atuais_fp = {}
+            for ident, branch, _nome, _tam, esc_ in flatpak_sobras(levantar=True):
+                if esc_ in ("user", "system"):
+                    atuais_fp.setdefault(esc_, set()).add((ident, branch))
+            for esc_, esperados_esc in list(flatpak_escopos.items()):
+                atuais_esc = atuais_fp.get(esc_, set())
+                if atuais_esc - esperados_esc:
+                    raise Falha("A lista de runtimes Flatpak mudou desde a revisão. Tente de novo.")
+                if not (esperados_esc & atuais_esc):
+                    del flatpak_escopos[esc_]
     # A senha vem primeiro: se for cancelada, nada é apagado.
     falha = ""
+    restaram = 0
     comando = comando_raiz(set(escolhidos), [i.dados for i in escolhidos.get("snaps", [])], nomes_configs)
     if comando:
         r = rodar(comando, tempo=None)
@@ -695,18 +763,21 @@ def limpar(escolhidos):
             raise Cancelado()
         if r.returncode != 0:
             falha = resumo_erro(r)  # o resto da limpeza não depende disto
-    restaram = 0
+    if "system" in flatpak_escopos:
+        r = rodar(["flatpak", "uninstall", "--unused", "-y", "--noninteractive", "--system"], tempo=None)
+        if r.returncode == 126:
+            raise Cancelado()
+        if r.returncode != 0:
+            falha = falha or resumo_erro(r)
+            restaram += sum(1 for i in escolhidos.get("flatpak_sobras", []) if i.dados and i.dados[0] == "system")
     for cat in CATEGORIAS:
         if not cat.raiz:
             if cat.id == "flatpak_sobras":
-                escopos = {i.dados[0] for i in escolhidos.get(cat.id, []) if i.dados and i.dados[0] in ("user", "system")}
-                for esc_ in sorted(escopos):
-                    r = rodar(["flatpak", "uninstall", "--unused", "-y", "--noninteractive", f"--{esc_}"], tempo=None)
-                    if esc_ == "system" and r.returncode == 126:
-                        raise Cancelado()
+                if "user" in flatpak_escopos:
+                    r = rodar(["flatpak", "uninstall", "--unused", "-y", "--noninteractive", "--user"], tempo=None)
                     if r.returncode != 0:
                         falha = falha or resumo_erro(r)
-                        restaram += sum(1 for i in escolhidos.get(cat.id, []) if i.dados and i.dados[0] == esc_)
+                        restaram += sum(1 for i in escolhidos.get(cat.id, []) if i.dados and i.dados[0] == "user")
                 continue
             # Só o que a pessoa viu: o que chegou depois à lixeira fica.
             for item in escolhidos.get(cat.id, []):
