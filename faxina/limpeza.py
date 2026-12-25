@@ -79,6 +79,31 @@ COMANDOS_RAIZ_FEDORA = {
 
 
 RAIZ = {c.id for c in CATEGORIAS if c.raiz}
+# Categorias limpas em bloco único (sem desmarcar itens individuais).
+ATOMICAS = {"falhas", "pacotes", "recentes", "registros", "sobras"}
+
+
+def filtrar_escolhidos(grupos, selecao):
+    """Filtra [(categoria, itens)] conforme {categoria.id: índices marcados}.
+
+    Categorias em ATOMICAS são mantidas inteiras (se ao menos um índice válido estiver marcado)
+    ou removidas por completo.
+    """
+    filtrados = []
+    for cat, lista_itens in grupos:
+        if cat.id not in selecao:
+            if lista_itens:
+                filtrados.append((cat, list(lista_itens)))
+            continue
+        marcados = {idx for idx in selecao[cat.id] if isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < len(lista_itens)}
+        if cat.id in ATOMICAS:
+            if marcados and lista_itens:
+                filtrados.append((cat, list(lista_itens)))
+        else:
+            escolhidos = [item for idx, item in enumerate(lista_itens) if idx in marcados]
+            if escolhidos:
+                filtrados.append((cat, escolhidos))
+    return filtrados
 
 
 def casa(*partes):
