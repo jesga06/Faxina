@@ -2455,5 +2455,225 @@ class NovaVersao(ComPastaPropria):
         self.assertEqual(os.listdir(sobra), [])
 
 
+class Remotos(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.t = os.path.realpath(t.name)
+        self.mounts = os.path.join(self.t, "mounts")
+        nuvem = os.path.join(self.t, "Meu Drive").replace(" ", r"\040")
+        gravar(self.mounts, (
+            f"/dev/sda1 / ext4 rw 0 0\n"
+            f"gdrive: {nuvem} fuse.rclone rw 0 0\n"
+            f"user@host:/srv {self.t}/ssh fuse.sshfs rw 0 0\n"
+            f"srv:/share {self.t}/nfs nfs4 rw 0 0\n"
+            f"//srv/docs {self.t}/cifs cifs rw 0 0\n"
+            f"gvfsd-fuse {self.t}/gvfs fuse.gvfsd-fuse rw 0 0\n"
+            f"app.AppImage {self.t}/appimage fuse.appimage ro 0 0\n"
+        ))
+
+    def test_identifica_ancestral_remoto_sem_confundir_vizinho_ou_appimage(self):
+        dentro = os.path.join(self.t, "Meu Drive", "fotos", "a.jpg")
+        vizinho = os.path.join(self.t, "Meu Drive 2", "a.jpg")
+        self.assertTrue(limpeza.e_remoto(dentro, self.mounts))
+        self.assertEqual(limpeza.ponto_remoto(dentro, self.mounts), os.path.join(self.t, "Meu Drive"))
+        self.assertFalse(limpeza.e_remoto(vizinho, self.mounts))
+        for nome in ("ssh/a", "nfs/a", "cifs/a", "gvfs/a"):
+            self.assertTrue(limpeza.e_remoto(os.path.join(self.t, nome), self.mounts), nome)
+        self.assertFalse(limpeza.e_remoto(os.path.join(self.t, "appimage", "bin"), self.mounts))
+        self.assertEqual(triturador.tipo_do_sistema(dentro, self.mounts), "fuse.rclone")
+
+    def test_ocupado_apagar_lixeira_triturador_e_sobras_recusam_remotos(self):
+        alvo = os.path.join(self.t, "Meu Drive", "pasta", "arq.txt")
+        gravar(alvo, "dados" * 1000)
+        pasta_cache = os.path.join(self.t, "cache_remoto")
+        sub_local = os.path.join(pasta_cache, "local.txt")
+        sub_remota = os.path.join(pasta_cache, "Meu Drive", "remoto.txt")
+        gravar(sub_local, "local")
+        gravar(sub_remota, "remoto")
+        mounts_sub = os.path.join(self.t, "mounts_sub")
+        gravar(mounts_sub, f"/dev/sda1 / ext4 rw 0 0\ngdrive: {os.path.join(pasta_cache, 'Meu Drive').replace(' ', r'\\040')} fuse.rclone rw 0 0\n")
+
+        orig_ler = limpeza._ler_montagens_ou_none
+        with mock.patch.object(limpeza, "_ler_montagens_ou_none", side_effect=lambda m=self.mounts: orig_ler(self.mounts)):
+            self.assertEqual(limpeza.ocupado(alvo), 0)
+            self.assertFalse(limpeza.apagar(alvo))
+            self.assertFalse(limpeza.mantivel(alvo))
+            self.assertTrue(os.path.exists(alvo))
+            with mock.patch.dict(os.environ, HOME=self.t, XDG_CONFIG_HOME=self.t + "/conf"):
+                with self.assertRaisesRegex(f.Falha, "remota"):
+                    espaco.para_lixeira(alvo)
+                with self.assertRaisesRegex(f.Falha, "remota"):
+                    triturador.planejar([alvo])
+                s = sobras.Sobra(sobras.DADOS, alvo, 10)
+                with mock.patch.object(sobras, "rodar") as rodar:
+                    self.assertEqual(sobras.remover([s]), [alvo])
+                    rodar.assert_not_called()
+
+        # Garante que ocupado() lê montagens uma só vez, poda subpastas remotas
+        # antes de scandir e ignora arquivos remotos (bind-mount) sem lstat.
+        bind_remoto = os.path.join(pasta_cache, "bind_remoto.txt")
+        gravar(bind_remoto, "remoto" * 2000)
+        pasta_remota = os.path.join(pasta_cache, "Meu Drive")
+        gravar(mounts_sub, (
+            "/dev/sda1 / ext4 rw 0 0\n"
+            f"gdrive: {pasta_remota.replace(' ', chr(92) + '040')} fuse.rclone rw 0 0\n"
+            f"srv:/arq {bind_remoto} nfs4 rw 0 0\n"
+        ))
+        esperado = os.lstat(pasta_cache).st_blocks * 512 + os.lstat(sub_local).st_blocks * 512
+        lstats, scandirs, leituras = [], [], []
+        orig_lstat, orig_scandir = os.lstat, os.scandir
+
+        def vigia_ler(m="/proc/self/mounts"):
+            leituras.append(m)
+            return orig_ler(mounts_sub)
+
+        def vigia_lstat(c, *args, **kwargs):
+            lstats.append(c)
+            return orig_lstat(c, *args, **kwargs)
+
+        def vigia_scandir(c):
+            scandirs.append(c)
+            return orig_scandir(c)
+
+        with mock.patch.object(limpeza, "_ler_montagens_ou_none", side_effect=vigia_ler), \
+                mock.patch.object(limpeza.os, "lstat", side_effect=vigia_lstat), \
+                mock.patch.object(limpeza.os, "scandir", side_effect=vigia_scandir):
+            total = limpeza.ocupado(pasta_cache)
+        self.assertEqual(total, esperado)
+        self.assertEqual(len(leituras), 1)
+        self.assertFalse(any(p.startswith(pasta_remota) for p in scandirs))
+        self.assertFalse(any(p.startswith(pasta_remota) for p in lstats))
+        self.assertNotIn(bind_remoto, lstats)
+
+    def test_ler_montagens_bordas_e_novos_tipos(self):
+        estranho = os.path.join(self.t, "mounts_estranho")
+        gravar(estranho, (
+            "dev  ext4 rw 0 0\n"
+            "curto /so-duas\n"
+            "apenas-uma\n"
+            "srv:/a /mnt/tres nfs4\n"
+            "srv:/b /mnt/barra/ fuse.kio-fuse rw 0 0\n"
+        ))
+        self.assertEqual(limpeza.ler_montagens(estranho), [
+            ("/mnt/tres", "nfs4", "srv:/a"),
+            ("/mnt/barra", "fuse.kio-fuse", "srv:/b"),
+        ])
+        self.assertTrue(limpeza.e_remoto("/mnt/tres/arquivo", estranho))
+        self.assertEqual(limpeza.ponto_remoto("/mnt/barra/x", estranho), "/mnt/barra")
+        for tipo in ("fuse.kio-fuse", "9p", "ceph", "fuse.ceph", "glusterfs", "fuse.glusterfs",
+                     "fuse.google-drive-ocamlfuse", "fuse.dropbox", "autofs"):
+            self.assertIn(tipo, limpeza.REMOTOS)
+
+    def test_symlink_em_mountpoint_e_sem_realpath_em_remoto_lexical(self):
+        real_pai = os.path.join(self.t, "run")
+        link_pai = os.path.join(self.t, "var_run")
+        os.makedirs(os.path.join(real_pai, "gvfs"))
+        os.symlink(real_pai, link_pai)
+        mounts_sym = os.path.join(self.t, "mounts_sym")
+        gravar(mounts_sym, f"/dev/sda1 / ext4 rw 0 0\ngvfs {link_pai}/gvfs fuse.gvfsd-fuse rw 0 0\n")
+        # Caminho real bate com o mountpoint registrado via symlink (/var/run/... -> /run/...).
+        self.assertTrue(limpeza.e_remoto(os.path.join(real_pai, "gvfs", "smb"), mounts_sym))
+        self.assertTrue(limpeza.tem_montagem(real_pai, mounts_sym))
+        # Caminho já detectado como remoto lexicalmente não chama realpath().
+        alvo_lex = os.path.join(link_pai, "gvfs", "travado")
+        with mock.patch.object(limpeza.os.path, "realpath", side_effect=AssertionError("nao deveria chamar realpath")):
+            self.assertTrue(limpeza.e_remoto(alvo_lex, mounts_sym))
+            self.assertTrue(limpeza.tem_montagem(os.path.join(link_pai, "gvfs"), mounts_sym))
+
+    def test_tem_montagem_raiz_e_barra_final(self):
+        self.assertTrue(limpeza.tem_montagem("/", self.mounts))
+        self.assertTrue(limpeza.tem_montagem(os.path.join(self.t, "Meu Drive") + "/", self.mounts))
+        self.assertTrue(limpeza.e_remoto(os.path.join(self.t, "Meu Drive") + "/", self.mounts))
+
+    def test_oserror_ao_ler_montagens_falha_fechado(self):
+        alvo = os.path.join(self.t, "local.txt")
+        gravar(alvo, "conteudo")
+        orig_open = open
+
+        def falha_mounts(path, *args, **kwargs):
+            if path == "/proc/self/mounts":
+                raise PermissionError("negado")
+            return orig_open(path, *args, **kwargs)
+
+        with mock.patch("builtins.open", side_effect=falha_mounts):
+            self.assertEqual(limpeza.ler_montagens(), [])
+            self.assertTrue(limpeza.e_remoto(alvo))
+            self.assertTrue(limpeza.tem_montagem(self.t))
+            self.assertEqual(limpeza.ocupado(alvo), 0)
+            self.assertFalse(limpeza.apagar(alvo))
+            with mock.patch.dict(os.environ, HOME=self.t, XDG_CONFIG_HOME=self.t + "/conf"):
+                with self.assertRaises(f.Falha):
+                    espaco.para_lixeira(alvo)
+                with self.assertRaises(f.Falha):
+                    triturador.planejar([alvo])
+                s = sobras.Sobra(sobras.SERVICO, alvo, 10)
+                with mock.patch.object(sobras, "rodar") as rodar:
+                    self.assertEqual(sobras.remover([s]), [alvo])
+                    rodar.assert_not_called()
+
+    def test_triturador_bloqueia_montagem_interna_bind_e_onerror(self):
+        pasta = os.path.join(self.t, "docs")
+        sub_remota = os.path.join(pasta, "nuvem")
+        bind_remoto = os.path.join(pasta, "remoto.bin")
+        gravar(os.path.join(sub_remota, "a.txt"), "x")
+        gravar(bind_remoto, "y")
+        mounts_bind = os.path.join(self.t, "mounts_bind")
+        gravar(mounts_bind, f"/dev/sda1 / ext4 rw 0 0\nsrv:/arq {bind_remoto} nfs4 rw 0 0\n")
+        orig_ler = limpeza._ler_montagens_ou_none
+        with mock.patch.dict(os.environ, HOME=self.t, XDG_CONFIG_HOME=self.t + "/conf"), \
+                mock.patch.object(limpeza, "_ler_montagens_ou_none", side_effect=lambda m=mounts_bind: orig_ler(mounts_bind)):
+            # tem_montagem pega o bind-mount antes mesmo do os.walk descer.
+            with self.assertRaisesRegex(f.Falha, "montada"):
+                triturador.planejar([pasta])
+            # Mesmo se tem_montagem for burlado (ex.: montagem durante a varredura),
+            # nomes em e_remoto ainda são bloqueados.
+            with mock.patch.object(limpeza, "tem_montagem", return_value=False):
+                with self.assertRaisesRegex(f.Falha, "remota"):
+                    triturador.planejar([pasta])
+
+        # Mesmo se tem_montagem retornar False, subpasta remota é podada antes de scandir.
+        mounts_sub = os.path.join(self.t, "mounts_sub_trit")
+        gravar(mounts_sub, f"/dev/sda1 / ext4 rw 0 0\ngdrive: {sub_remota} fuse.rclone rw 0 0\n")
+        scandirs = []
+        orig_scandir = os.scandir
+
+        def vigia_scandir(c):
+            scandirs.append(c)
+            return orig_scandir(c)
+
+        with mock.patch.dict(os.environ, HOME=self.t, XDG_CONFIG_HOME=self.t + "/conf"), \
+                mock.patch.object(limpeza, "_ler_montagens_ou_none", side_effect=lambda m=mounts_sub: orig_ler(mounts_sub)), \
+                mock.patch.object(limpeza, "tem_montagem", return_value=False), \
+                mock.patch.object(triturador.os, "scandir", side_effect=vigia_scandir):
+            with self.assertRaisesRegex(f.Falha, "remota"):
+                triturador.planejar([pasta])
+        self.assertFalse(any(p.startswith(sub_remota) for p in scandirs))
+
+        # Erro de os.scandir em subpasta não é engolido silenciosamente.
+        def falha_scandir(c):
+            if c == sub_remota:
+                raise PermissionError(13, "Permission denied", sub_remota)
+            return orig_scandir(c)
+
+        with mock.patch.dict(os.environ, HOME=self.t, XDG_CONFIG_HOME=self.t + "/conf"), \
+                mock.patch.object(limpeza, "e_remoto", return_value=False), \
+                mock.patch.object(limpeza, "tem_montagem", return_value=False), \
+                mock.patch.object(triturador.os, "scandir", side_effect=falha_scandir):
+            with self.assertRaises(f.Falha):
+                triturador.planejar([pasta])
+
+    def test_sobras_servico_remoto_nao_chama_systemctl(self):
+        srv = os.path.join(self.t, "Meu Drive", "meu.service")
+        gravar(srv, "[Unit]\nDescription=Teste\n")
+        orig_ler = limpeza._ler_montagens_ou_none
+        with mock.patch.dict(os.environ, HOME=self.t, XDG_CONFIG_HOME=self.t + "/conf"), \
+                mock.patch.object(limpeza, "_ler_montagens_ou_none", side_effect=lambda m=self.mounts: orig_ler(self.mounts)), \
+                mock.patch.object(sobras, "rodar") as rodar:
+            s = sobras.Sobra(sobras.SERVICO, srv, 10, ativo=True)
+            self.assertEqual(sobras.remover([s]), [srv])
+            rodar.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

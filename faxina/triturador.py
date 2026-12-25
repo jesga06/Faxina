@@ -4,7 +4,6 @@
 import errno
 import hashlib
 import os
-import re
 import secrets
 import stat
 from dataclasses import dataclass, field
@@ -37,17 +36,7 @@ class Plano:
 
 def tipo_do_sistema(caminho, montados="/proc/self/mounts"):
     """Sistema de arquivos do ponto de montagem mais próximo."""
-    real, melhor = os.path.realpath(caminho), ("", "")
-    try:
-        with open(montados, encoding="utf-8", errors="replace") as arq:
-            for linha in arq:
-                c = linha.split(" ")
-                ponto = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), c[1])
-                if (real == ponto or real.startswith(ponto.rstrip("/") + "/")) and len(ponto) >= len(melhor[0]):
-                    melhor = (ponto, c[2])
-    except (OSError, IndexError):
-        pass
-    return melhor[1]
+    return limpeza.tipo_do_sistema(caminho, montados)
 
 
 def no_usb(caminho):
@@ -70,7 +59,10 @@ def planejar(escolhidos):
     casa, plano, protegidas = os.path.realpath(os.path.expanduser("~")), Plano(), config.protegidas()
     ordem = [BOA, MEDIA, NENHUMA]
     for c in dict.fromkeys(os.path.abspath(c) for c in escolhidos):
-        real, nome = os.path.realpath(c), os.path.basename(c)
+        nome = os.path.basename(c)
+        if limpeza.e_remoto(c):
+            raise Falha(f"{nome} está em uma pasta remota ou na nuvem. O Faxina não tritura arquivos remotos.")
+        real = os.path.realpath(c)
         fora = [d for d in limpeza.discos_externos() if real.startswith(os.path.realpath(d) + os.sep)]
         if real == casa or casa.startswith(real.rstrip("/") + os.sep):
             raise Falha("Isto apagaria a sua pasta pessoal inteira.")
@@ -80,13 +72,38 @@ def planejar(escolhidos):
             raise Falha("Só dá para triturar o que está na sua pasta pessoal ou em um pendrive.")
         if limpeza.e_protegido(c, protegidas):
             raise Falha(f"{nome} está em uma pasta protegida nas Preferências.")
+        if limpeza.e_remoto(real):
+            raise Falha(f"{nome} está em uma pasta remota ou na nuvem. O Faxina não tritura arquivos remotos.")
         if os.path.isdir(c):
+            if limpeza.tem_montagem(c):
+                raise Falha(f"Há outro disco ou pasta remota montada dentro de {nome}.")
             plano.pastas.append(c)
-            for raiz, subpastas, nomes in os.walk(c):
-                if raiz != c and os.path.ismount(raiz):
+
+            def ao_falhar(erro, base=c, rotulo=nome):
+                alvo = erro.filename or base
+                if limpeza.e_remoto(alvo) or limpeza.tem_montagem(alvo):
+                    raise Falha(f"Há uma pasta remota ou outro disco montado dentro de {rotulo}.")
+                raise Falha(f"Não deu para conferir {os.path.basename(alvo) or rotulo}: {erro.strerror}.")
+
+            for raiz, subpastas, nomes in os.walk(c, onerror=ao_falhar):
+                if raiz != c and (limpeza.e_remoto(raiz) or os.path.ismount(raiz)):
                     raise Falha(f"Há outro disco montado dentro de {nome}.")
                 # Atalhos para pastas aparecem como subpastas: sai só o atalho.
                 atalhos = [s for s in subpastas if os.path.islink(os.path.join(raiz, s))]
+                for s in subpastas:
+                    if s in atalhos:
+                        continue
+                    p = os.path.join(raiz, s)
+                    if limpeza.e_remoto(p):
+                        subpastas[:] = []
+                        raise Falha(f"Há uma pasta remota ou na nuvem dentro de {nome}. O Faxina não tritura arquivos remotos.")
+                    if os.path.ismount(p) or limpeza.tem_montagem(p):
+                        subpastas[:] = []
+                        raise Falha(f"Há outro disco montado dentro de {nome}.")
+                for n in nomes:
+                    p = os.path.join(raiz, n)
+                    if limpeza.e_remoto(p):
+                        raise Falha(f"{n} está em uma pasta remota ou na nuvem. O Faxina não tritura arquivos remotos.")
                 plano.pastas += [os.path.join(raiz, s) for s in subpastas if s not in atalhos]
                 plano.arquivos += [(p, 0 if os.path.islink(p) else os.lstat(p).st_size) for p in (os.path.join(raiz, n) for n in [*nomes, *atalhos])]
         elif os.path.isfile(c):

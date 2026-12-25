@@ -114,7 +114,7 @@ def remover(escolhidas):
     protegidas = [*limpeza.sempre_protegidas(), *config.protegidas()]
     ficaram, mexeu = [], False
     for s in escolhidas:
-        if limpeza.e_protegido(s.caminho, protegidas):
+        if limpeza.e_protegido(s.caminho, protegidas) or limpeza.e_remoto(s.caminho) or limpeza.tem_montagem(s.caminho):
             ficaram.append(s.caminho)
             continue
         if s.tipo == SERVICO:
