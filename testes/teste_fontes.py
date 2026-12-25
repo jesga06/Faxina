@@ -2455,5 +2455,217 @@ class NovaVersao(ComPastaPropria):
         self.assertEqual(os.listdir(sobra), [])
 
 
+class Jogos(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.t = os.path.realpath(t.name)
+        env = mock.patch.dict(os.environ, HOME=self.t, XDG_CACHE_HOME=self.t + "/.cache", XDG_CONFIG_HOME=self.t + "/.config",
+                              XDG_DATA_HOME=self.t + "/.local/share", HERONITE_DATA_DIR="")
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_steam_deduplica_symlink_e_bibliotecas_fail_closed(self):
+        from faxina import jogos
+        steam = os.path.join(self.t, ".local", "share", "Steam")
+        os.makedirs(os.path.join(steam, "steamapps", "compatdata", "100"))
+        gravar(os.path.join(steam, "steamapps", "compatdata", "200", "pfx"), b"x" * 4096)
+        os.makedirs(os.path.join(steam, "steamapps", "compatdata", str(2**31 + 5)))
+        gravar(os.path.join(steam, "steamapps", "appmanifest_100.acf"), '"AppState" { "appid" "100" }')
+        os.makedirs(os.path.join(self.t, ".steam"))
+        os.symlink(steam, os.path.join(self.t, ".steam", "steam"))
+
+        # Biblioteca adicional ausente: deve falhar fechado e não listar nenhum prefixo órfão.
+        lib_ausente = os.path.join(self.t, "disco-fora")
+        gravar(os.path.join(steam, "steamapps", "libraryfolders.vdf"), f'"libraryfolders" {{ "1" {{ "path" "{lib_ausente}" }} }}')
+        self.assertEqual(jogos.itens_prefixos_orfaos(), [])
+
+        # Agora com a biblioteca acessível e sem manifesto para o 200.
+        os.makedirs(os.path.join(lib_ausente, "steamapps"))
+        orfaos = jogos.itens_prefixos_orfaos()
+        self.assertEqual([i.nome for i in orfaos], ["Steam: prefixo 200"])
+
+    def test_acf_maiusculo_vazio_compatdata_especiais(self):
+        from faxina import jogos
+        steam = os.path.join(self.t, ".local", "share", "Steam")
+        gravar(os.path.join(steam, "steamapps", "compatdata", "0", "pfx"), b"x" * 4096)
+        gravar(os.path.join(steam, "steamapps", "compatdata", "00102", "pfx"), b"x" * 4096)
+        gravar(os.path.join(steam, "steamapps", "compatdata", "300", "pfx"), b"x" * 4096)
+        gravar(os.path.join(steam, "steamapps", "compatdata", "400"), b"arquivo-regular" * 300)
+        os.makedirs(os.path.join(steam, "steamapps", "compatdata", "500"))  # vazio
+        # Manifesto com AppID maiúsculo e zeros à esquerda: deve casar com 00102.
+        gravar(os.path.join(steam, "steamapps", "appmanifest_102.acf"), '"AppState" { "AppID" "00102" }')
+        with mock.patch.object(limpeza, "rodando", return_value=False):
+            orfaos = jogos.itens_prefixos_orfaos()
+        self.assertEqual([i.nome for i in orfaos], ["Steam: prefixo 300"])
+
+        # Manifesto vazio/corrompido: fail closed.
+        gravar(os.path.join(steam, "steamapps", "appmanifest_999.acf"), "")
+        self.assertIsNone(jogos.appids_instalados([steam]))
+        self.assertEqual(jogos.itens_prefixos_orfaos(), [])
+
+    def test_libraryfolders_vdf_comentarios_case_e_escapes(self):
+        from faxina import jogos
+        steam = os.path.join(self.t, ".local", "share", "Steam")
+        os.makedirs(os.path.join(steam, "steamapps"))
+        lib_ok = os.path.join(self.t, 'lib "jogos"')
+        os.makedirs(os.path.join(lib_ok, "steamapps"))
+        lib_escape = lib_ok.replace("\\", "\\\\").replace('"', '\\"')
+        vdf = (
+            '"libraryfolders"\n{\n'
+            '  // "path" "/caminho/inexistente/comentado"\n'
+            '  "1"\n  {\n'
+            f'    "Path" "{lib_escape}" // comentario inline\n'
+            '  }\n}\n'
+        )
+        gravar(os.path.join(steam, "steamapps", "libraryfolders.vdf"), vdf)
+        libs = jogos.ler_bibliotecas_steam(steam)
+        self.assertEqual(set(libs), {os.path.realpath(steam), os.path.realpath(lib_ok)})
+
+        # Caminho com barra invertida escapada.
+        self.assertEqual(jogos._desescapar_vdf(r'a\\b\"c'), 'a\\b"c')
+
+        # libraryfolders.vdf como symlink quebrado: fail closed.
+        vdf_path = os.path.join(steam, "steamapps", "libraryfolders.vdf")
+        os.unlink(vdf_path)
+        os.symlink(os.path.join(self.t, "nao-existe.vdf"), vdf_path)
+        self.assertIsNone(jogos.ler_bibliotecas_steam(steam))
+
+    def test_heronite_heroic_lutris_shaders_e_sem_dupla_contagem(self):
+        from faxina import jogos
+        gravar(os.path.join(self.t, ".cache", "heronite", "thumbs", "a.png"), b"x" * 9000)
+        gravar(os.path.join(self.t, ".cache", "heronite", "protondb", "p.json"), b"{}" * 500)
+        gravar(os.path.join(self.t, ".cache", "mesa_shader_cache", "s.bin"), b"s" * 5000)
+        gravar(os.path.join(self.t, ".cache", "nvidia", "GLCache", "g.bin"), b"g" * 5000)
+        gravar(os.path.join(self.t, ".cache", "nvidia", "outro", "o.bin"), b"o" * 4000)
+        gravar(os.path.join(self.t, ".cache", "AMD", "VkCache", "v.bin"), b"v" * 5000)
+        gravar(os.path.join(self.t, ".cache", "AMD", "outro-amd", "a.bin"), b"a" * 4000)
+        gravar(os.path.join(self.t, ".cache", "lutris", "banners", "b.png"), b"b" * 4000)
+        gravar(os.path.join(self.t, ".cache", "lutris", "installer", "setup.exe"), b"i" * 4000)
+        gravar(os.path.join(self.t, ".cache", "app-comum", "c.bin"), b"c" * 4000)
+        gravar(os.path.join(self.t, ".config", "heroic", "images-cache", "i.png"), b"i" * 4000)
+        gravar(os.path.join(self.t, ".local", "share", "Steam", "depotcache", "d.bin"), b"d" * 4000)
+        gravar(os.path.join(self.t, ".local", "share", "Steam", "logs", "l.log"), b"l" * 4000)
+        custom = os.path.join(self.t, "custom-heronite")
+        gravar(os.path.join(custom, ".heronite", "cache", "store-media", "m.jpg"), b"m" * 4000)
+        with mock.patch.dict(os.environ, HERONITE_DATA_DIR=custom), mock.patch.object(limpeza, "rodando", return_value=False):
+            itens_j = jogos.itens_cache()
+            nomes_j = {i.nome for i in itens_j}
+            self.assertIn("Heronite: thumbs", nomes_j)
+            self.assertIn("Heronite: store-media", nomes_j)
+            self.assertIn("Heroic: images-cache", nomes_j)
+            self.assertIn("Lutris: banners", nomes_j)
+            self.assertNotIn("Lutris: installer", nomes_j)
+            self.assertIn("Steam: logs", nomes_j)
+            self.assertNotIn("Steam: depotcache", nomes_j)
+            self.assertIn("Shaders GPU: mesa_shader_cache", nomes_j)
+            self.assertIn("Shaders GPU: nvidia/GLCache", nomes_j)
+            self.assertIn("Shaders GPU: AMD/VkCache", nomes_j)
+            # Não deve aparecer duplicado em cache geral, mas subpastas vizinhas legítimas ficam.
+            nomes_c = {i.nome for i in limpeza.itens("cache")}
+            self.assertEqual(nomes_c, {"app-comum", "nvidia/outro", "AMD/outro-amd"})
+
+    def test_heronite_data_dir_relativo_ignorado(self):
+        from faxina import jogos
+        with mock.patch.dict(os.environ, HERONITE_DATA_DIR="relativo/heronite"):
+            pastas = jogos._pastas_heronite()
+        self.assertEqual(pastas, [])
+
+    def test_symlinks_em_pais_bloqueados(self):
+        from faxina import jogos
+        alvo = os.path.join(self.t, "alvo-real")
+        gravar(os.path.join(alvo, "GLCache", "s.bin"), b"s" * 5000)
+        gravar(os.path.join(alvo, "images-cache", "i.png"), b"i" * 5000)
+        gravar(os.path.join(alvo, "banners", "b.png"), b"b" * 5000)
+        os.makedirs(os.path.join(self.t, ".cache"))
+        os.makedirs(os.path.join(self.t, ".config"))
+        os.symlink(alvo, os.path.join(self.t, ".cache", "nvidia"))
+        os.symlink(alvo, os.path.join(self.t, ".config", "heroic"))
+        os.symlink(alvo, os.path.join(self.t, ".cache", "lutris"))
+
+        # HERONITE_DATA_DIR com .heronite symlink.
+        custom = os.path.join(self.t, "heronite-pai")
+        os.makedirs(custom)
+        os.symlink(alvo, os.path.join(custom, ".heronite"))
+
+        # Steam com steamapps symlink.
+        steam = os.path.join(self.t, ".local", "share", "Steam")
+        os.makedirs(steam)
+        os.symlink(alvo, os.path.join(steam, "steamapps"))
+        os.makedirs(os.path.join(alvo, "compatdata"))
+        gravar(os.path.join(alvo, "compatdata", "777", "pfx"), b"x" * 4096)
+
+        with mock.patch.dict(os.environ, HERONITE_DATA_DIR=custom), mock.patch.object(limpeza, "rodando", return_value=False):
+            nomes_j = {i.nome for i in jogos.itens_cache()}
+            self.assertNotIn("Shaders GPU: nvidia/GLCache", nomes_j)
+            self.assertNotIn("Heroic: images-cache", nomes_j)
+            self.assertNotIn("Lutris: banners", nomes_j)
+            self.assertEqual(jogos._pastas_heronite(), [])
+            self.assertEqual(jogos.itens_prefixos_orfaos(), [])
+
+    def test_xdg_custom_e_flatpak_nao_oculto(self):
+        from faxina import jogos
+        cfg = os.path.join(self.t, "cfg-custom")
+        data = os.path.join(self.t, "data-custom")
+        gravar(os.path.join(cfg, "heroic", "images-cache", "i.png"), b"i" * 4000)
+        gravar(os.path.join(data, "Steam", "logs", "s.log"), b"s" * 4000)
+        gravar(os.path.join(data, "lutris", "logs", "l.log"), b"l" * 4000)
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME=cfg, XDG_DATA_HOME=data), \
+                mock.patch.object(limpeza, "rodando", return_value=False):
+            nomes_j = {i.nome for i in jogos.itens_cache()}
+        self.assertIn("Heroic: images-cache", nomes_j)
+        self.assertIn("Steam: logs", nomes_j)
+        self.assertIn("Lutris: l.log", nomes_j)
+
+        # Caches com mesmo nome dentro de Flatpak NÃO devem ser ocultados por mantivel().
+        fp_base = os.path.join(self.t, ".var", "app", "org.exemplo.App", "cache")
+        for nome in ("mesa_shader_cache", "heronite", "lutris"):
+            self.assertTrue(limpeza.mantivel(os.path.join(fp_base, nome)))
+
+    def test_jogos_dados_vai_para_lixeira_e_nunca_apagar(self):
+        prefixo = os.path.join(self.t, "prefixo-200")
+        gravar(os.path.join(prefixo, "pfx"), "save")
+        item = limpeza.Item("Steam: prefixo 200", "", 10, [prefixo])
+        with mock.patch.object(limpeza, "apagar") as apagar, \
+                mock.patch.object(limpeza, "rodar", return_value=resposta(0)) as rodar:
+            restaram = limpeza.limpar({"jogos_dados": [item]})
+            apagar.assert_not_called()
+            rodar.assert_called_once_with(["gio", "trash", "--", prefixo], tempo=600)
+            self.assertEqual(restaram, 1)  # prefixo ainda existe no mock
+
+        # Erro do gio deve contar em restaram.
+        with mock.patch.object(limpeza, "rodar", return_value=resposta(1, erro="falhou")):
+            self.assertEqual(limpeza.limpar({"jogos_dados": [item]}), 1)
+
+        # Symlink deve ser recusado sem chamar gio.
+        link = os.path.join(self.t, "link-prefixo")
+        os.symlink(prefixo, link)
+        item_link = limpeza.Item("Steam: prefixo 201", "", 10, [link])
+        with mock.patch.object(limpeza, "rodar") as rodar:
+            self.assertEqual(limpeza.limpar({"jogos_dados": [item_link]}), 1)
+            rodar.assert_not_called()
+
+        # Launcher rodando deve recusar limpeza em limpar().
+        item_ativo = limpeza.Item("Steam: logs", "", 10, [prefixo], dados=("processos", ("steam",)))
+        with mock.patch.object(limpeza, "rodando", return_value=True), \
+                mock.patch.object(limpeza, "apagar") as apagar:
+            self.assertEqual(limpeza.limpar({"jogos_cache": [item_ativo]}), 1)
+            apagar.assert_not_called()
+
+    def test_demonstracao_habilita_jogos_e_icone_existe(self):
+        raiz = os.path.dirname(os.path.dirname(__file__))
+        codigo = (
+            "from faxina import demonstracao, limpeza; "
+            "demonstracao.ativar(); "
+            "assert limpeza.disponivel('jogos_cache'); "
+            "assert limpeza.disponivel('jogos_dados')"
+        )
+        subprocess.run([sys.executable, "-B", "-c", codigo], cwd=raiz, check=True)
+
+        gresource = os.path.join(raiz, "dados", "icones.gresource")
+        r = subprocess.run(["gresource", "list", gresource], capture_output=True, text=True, check=True)
+        self.assertIn("ph-game-controller-symbolic.svg", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

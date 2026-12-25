@@ -106,7 +106,7 @@ class Limpeza(Adw.Bin):
         super().__init__()
         self.janela = janela
         self.tamanhos = {}
-        self.caixas, self.valores = {}, {}
+        self.caixas, self.valores, self.linhas = {}, {}, {}
         tudo = coluna(22)
 
         topo = coluna(6, margin_top=10)
@@ -117,11 +117,15 @@ class Limpeza(Adw.Bin):
         tudo.append(topo)
 
         corpos = {}
+        self.secoes = {}
+        visiveis = {}
         for nome in limpeza.GRUPOS:
             secao, corpos[nome] = coluna(10), lista()
             secao.append(texto(nome, "secao", xalign=0))
             secao.append(corpos[nome])
             tudo.append(secao)
+            self.secoes[nome] = secao
+            visiveis[nome] = 0
         for c in limpeza.CATEGORIAS:
             linha = Adw.ActionRow(title=c.nome, subtitle=c.descricao)
             linha.add_prefix(Gtk.Image(icon_name=c.icone, pixel_size=22))
@@ -131,8 +135,14 @@ class Limpeza(Adw.Bin):
             linha.add_suffix(valor)
             linha.add_suffix(caixa)
             linha.set_activatable_widget(caixa)
+            ativa = limpeza.disponivel(c.id)
+            linha.set_visible(ativa)
+            if ativa:
+                visiveis[c.grupo] += 1
             corpos[c.grupo].append(linha)
-            self.caixas[c.id], self.valores[c.id] = caixa, valor
+            self.caixas[c.id], self.valores[c.id], self.linhas[c.id] = caixa, valor, linha
+        for nome, secao in self.secoes.items():
+            secao.set_visible(visiveis[nome] > 0)
 
         pe = coluna(12, halign=Gtk.Align.CENTER)
         self.botao = Gtk.Button(label="Limpar selecionados", css_classes=["principal", "redondo"], halign=Gtk.Align.CENTER,
@@ -154,21 +164,32 @@ class Limpeza(Adw.Bin):
         self.set_child(self.pilha)
 
     def carregar(self, depois=None, falhou=None):
-        def pronto(tamanhos, erro):
+        def pronto(resultado, erro):
             if erro:
                 self.resumo.set_label("Não foi possível calcular")
                 self.janela.anotar(erro)
                 if falhou:
                     falhou()
                 return
+            tamanhos, disponiveis = resultado
             self.tamanhos = tamanhos
+            visiveis = {nome: 0 for nome in limpeza.GRUPOS}
+            for c in limpeza.CATEGORIAS:
+                ativa = disponiveis[c.id]
+                self.linhas[c.id].set_visible(ativa)
+                if ativa:
+                    visiveis[c.grupo] += 1
+                elif self.caixas[c.id].get_active():
+                    self.caixas[c.id].set_active(False)
+            for nome, secao in self.secoes.items():
+                secao.set_visible(visiveis[nome] > 0)
             for chave, valor in self.valores.items():
                 valor.set_label(tamanho(tamanhos[chave]))
             self.somar()
             self.janela.telas["visao"].mostrar_limpeza(tamanhos)
             if depois:
                 depois(tamanhos)
-        em_segundo_plano(limpeza.medir, pronto)
+        em_segundo_plano(lambda: (limpeza.medir(), {c.id: limpeza.disponivel(c.id) for c in limpeza.CATEGORIAS}), pronto)
 
     def escolhidas(self):
         return [c for c in limpeza.CATEGORIAS if self.caixas[c.id].get_active()]
@@ -182,6 +203,8 @@ class Limpeza(Adw.Bin):
         n = len(escolhidas)
         self.resumo.set_label("Nada selecionado" if not n else "1 categoria selecionada" if n == 1
                               else f"{n} categorias selecionadas")
+        so_lixeira = bool(escolhidas) and all(c.id == "jogos_dados" for c in escolhidas)
+        self.botao.set_label("Mover para a lixeira" if so_lixeira else "Limpar selecionados")
         self.botao.set_sensitive(soma > 0 and not self.janela.ocupado)
 
     def confirmar(self):
@@ -200,16 +223,27 @@ class Limpeza(Adw.Bin):
             return
         grupos = [(c, itens) for c, itens in grupos if itens]
         soma = sum(i.tamanho for _, itens in grupos for i in itens)
-        aviso = "Não dá para desfazer."
-        if any(c.id == "cache" for c, _ in grupos):
-            aviso += " Feche os outros aplicativos antes de limpar o cache."
+        so_lixeira = bool(grupos) and all(c.id == "jogos_dados" for c, _ in grupos)
+        tem_lixeira = any(c.id == "jogos_dados" for c, _ in grupos)
+        if so_lixeira:
+            aviso = "Vai para a lixeira e pode ser restaurado."
+            rotulo = f"Mover {tamanho(soma)} para a lixeira"
+            texto_topo = f"Move {tamanho(soma)} para a lixeira. Abra cada categoria para ver os itens."
+        else:
+            aviso = "Não dá para desfazer."
+            if tem_lixeira:
+                aviso += " Prefixos de jogos removidos vão para a lixeira."
+            if any(c.id == "cache" for c, _ in grupos):
+                aviso += " Feche os outros aplicativos antes de limpar o cache."
+            rotulo = f"Apagar {tamanho(soma)}"
+            texto_topo = f"Libera {tamanho(soma)}. Abra cada categoria para ver os itens."
         partes = []
         for c, itens in grupos:
             linhas_ = [(i.nome, "\n".join(x for x in (i.detalhe, i.local) if x), fontes.tamanho_legivel(i.tamanho)) for i in itens]
             partes.append((c.icone, c.nome, "1 item" if len(itens) == 1 else f"{len(itens)} itens",
                            tamanho(sum(i.tamanho for i in itens)), linhas_))
-        return janela_de_revisao(self.janela, f"Libera {tamanho(soma)}. Abra cada categoria para ver os itens.", partes, aviso,
-                                 f"Apagar {tamanho(soma)}", lambda: self.limpar(grupos, soma))
+        return janela_de_revisao(self.janela, texto_topo, partes, aviso,
+                                 rotulo, lambda: self.limpar(grupos, soma))
 
     def varrer(self, grupos):
         """Troca a lista pela vassoura enquanto a limpeza acontece."""
@@ -245,15 +279,23 @@ class Limpeza(Adw.Bin):
             def contar(tamanhos):
                 if erro:
                     return
+                so_lixeira = bool(grupos) and all(c.id == "jogos_dados" for c, _ in grupos)
                 livre = max(0, antes - sum(tamanhos[c.id] for c, _ in grupos))
                 sobra = " Alguns itens em uso ficaram." if restaram else ""
-                self.fazendo.set_label(f"{tamanho(livre)} liberados")
+                if so_lixeira:
+                    self.fazendo.set_label(f"{tamanho(livre)} movidos para a lixeira")
+                    msg_aviso = f"{tamanho(livre)} movidos para a lixeira.{sobra}"
+                else:
+                    self.fazendo.set_label(f"{tamanho(livre)} liberados")
+                    msg_aviso = f"{tamanho(livre)} liberados.{sobra}"
                 self.oque.set_label("Tudo limpinho!" if not restaram else "Quase tudo limpo. Alguns itens em uso ficaram.")
                 if livre:
-                    self.janela.registrar(historico.LIMPEZA, f"Liberou {tamanho(livre)}", ", ".join(c.nome for c, _ in grupos))
+                    acao = f"Moveu {tamanho(livre)} para a lixeira" if so_lixeira else f"Liberou {tamanho(livre)}"
+                    tipo_hist = historico.LIXEIRA if so_lixeira else historico.LIMPEZA
+                    self.janela.registrar(tipo_hist, acao, ", ".join(c.nome for c, _ in grupos))
 
                 def depois():
-                    self.janela.avisar(f"{tamanho(livre)} liberados.{sobra}")
+                    self.janela.avisar(msg_aviso)
                     self.oferecer_lembrete()
                 voltar(depois)
             self.carregar(contar, falhou=voltar)

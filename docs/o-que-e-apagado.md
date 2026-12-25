@@ -17,6 +17,8 @@ Entregar a limpeza do computador para um programa pede confiança. Esta página 
 | Lixeira de pendrives e HDs | A sua lixeira em cada disco conectado | |
 | Miniaturas | Imagens pequenas das pastas. Voltam quando você abre a pasta | ✓ |
 | Cache de aplicativos | Arquivos temporários. Alguns programas abrem mais devagar na primeira vez | |
+| Cache e registros de jogos | Shaders, capas e registros recriáveis de Steam, Lutris, Heroic, Heronite, Bottles e Prism Launcher | |
+| Prefixos de jogos removidos | Pastas Wine/Proton da Steam sem jogo instalado (conferindo `libraryfolders.vdf` e ignorando atalhos não-Steam). Vão para a lixeira | |
 | Pacotes baixados | Instaladores que o apt ou o dnf5 já usou. No Arch, só os de versões antigas | ✓ |
 | Pacotes que sobraram | Vieram com programas que você não tem mais. No Arch, quem tem ícone no menu fica | |
 | Versões antigas de Snap | Guardadas para voltar atrás | |

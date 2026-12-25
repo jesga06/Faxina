@@ -30,7 +30,7 @@ A lógica não sabe que existe janela. Isso deixa os testes rápidos e permite r
 | `fontes.py`, `sobras.py`, `backups.py` | Acham, removem, guardam e restauram aplicativos |
 | `arch.py` | O que é próprio do Arch: pacman, AUR e o jeito de atualizar |
 | `instalador.py` | Reconhece o arquivo baixado, simula e instala |
-| `limpeza.py`, `navegadores.py`, `triturador.py` | O que apaga |
+| `limpeza.py`, `jogos.py`, `navegadores.py`, `triturador.py` | O que apaga |
 | `metadados.py` | Lê os dados escondidos e cria a cópia limpa |
 | `espaco.py`, `repetidos.py`, `lentidao.py`, `emuso.py`, `verificacao.py` | O que só olha |
 | `atualizacoes.py`, `servicos.py`, `repositorios.py`, `processos.py`, `inicio.py` | O que conversa com o sistema |

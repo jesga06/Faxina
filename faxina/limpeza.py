@@ -27,7 +27,7 @@ class Categoria:
     grupo: str
 
 
-GRUPOS = ("Arquivos", "Sistema", "Rastros")
+GRUPOS = ("Arquivos", "Jogos", "Sistema", "Rastros")
 CATEGORIAS = [
     Categoria("lixeira", "ph-trash-symbolic", "Lixeira", "Arquivos que você já apagou", True, False, "Arquivos"),
     Categoria("externa", "ph-usb-symbolic", "Lixeira de pendrives e HDs externos",
@@ -35,6 +35,10 @@ CATEGORIAS = [
     Categoria("miniaturas", "ph-image-symbolic", "Miniaturas", "Recriadas ao abrir as pastas de novo", True, False, "Arquivos"),
     Categoria("cache", "ph-stack-symbolic", "Cache de aplicativos",
               "Inclui os Flatpaks. Alguns apps podem abrir mais devagar na primeira vez", False, False, "Arquivos"),
+    Categoria("jogos_cache", "ph-game-controller-symbolic", "Cache e registros de jogos",
+              "Shaders, capas e cache de Steam, Lutris, Heroic e Heronite", False, False, "Jogos"),
+    Categoria("jogos_dados", "ph-trash-symbolic", "Prefixos de jogos removidos",
+              "Pastas Wine/Proton da Steam sem jogo instalado. Vão para a lixeira", False, False, "Jogos"),
     Categoria("pacotes", "ph-package-symbolic", "Pacotes baixados", "Instaladores que o sistema já usou", True, True, "Sistema"),
     Categoria("sobras", "ph-puzzle-piece-symbolic", "Pacotes que sobraram",
               "Vieram junto com programas que não usam mais eles", False, True, "Sistema"),
@@ -146,12 +150,33 @@ def alvos(cat):
                 pass
         return achados
     if cat == "cache":
-        return [c for c in dentro(pasta_cache()) if mantivel(c)]
+        from . import jogos
+        achados = []
+        for c in dentro(pasta_cache()):
+            if not mantivel(c):
+                continue
+            nome = os.path.basename(c)
+            if nome in jogos.SHADERS_ANINHADOS and os.path.isdir(c) and not os.path.islink(c):
+                for filho in dentro(c):
+                    if not jogos.e_cache_jogo(filho) and not os.path.ismount(filho):
+                        achados.append(filho)
+            else:
+                achados.append(c)
+        return achados
     raise ValueError(cat)
 
 
 def mantivel(caminho):
-    return not os.path.basename(caminho).startswith(CACHE_MANTIDO) and not os.path.ismount(caminho)
+    from . import jogos
+    nome = os.path.basename(caminho)
+    return not nome.startswith(CACHE_MANTIDO) and not jogos.e_cache_jogo(caminho) and not os.path.ismount(caminho)
+
+
+def disponivel(cat_id):
+    from . import jogos
+    if cat_id in ("jogos_cache", "jogos_dados"):
+        return jogos.detectado()
+    return True
 
 
 # ---------- pastas protegidas ----------
@@ -469,6 +494,12 @@ def itens(cat):
     achados = []
     if cat == "sobras":
         achados = [Item(n, f"Versão {v}", t) for n, (v, t) in sobras().items()]
+    elif cat == "jogos_cache":
+        from . import jogos
+        achados = jogos.itens_cache()
+    elif cat == "jogos_dados":
+        from . import jogos
+        achados = jogos.itens_prefixos_orfaos()
     elif cat == "snaps":
         for nome, versao, rev in snaps_antigos():
             c = f"/var/lib/snapd/snaps/{nome}_{rev}.snap"
@@ -495,7 +526,7 @@ def itens(cat):
                    for c, nome in HISTORICOS if os.path.isfile(casa(c)) and os.path.getsize(casa(c))]
     else:
         for c in alvos(cat):
-            nome, detalhe = os.path.basename(c), ""
+            nome, detalhe = os.path.relpath(c, pasta_cache()) if cat == "cache" else os.path.basename(c), ""
             if cat == "pacotes":
                 if partes := arch.partes_do_arquivo(c):
                     nome, detalhe = partes[0], f"Versão {partes[1]}"
@@ -597,6 +628,20 @@ def limpar(escolhidos):
             for item in escolhidos.get(cat.id, []):
                 if item.dados[:1] == ("editar",):
                     restaram += e_protegido(item.caminhos[0], pastas) or not editar(item.dados[1], item.caminhos[0])
+                    continue
+                if item.dados[:1] == ("processos",) and rodando(item.dados[1]):
+                    restaram += 1
+                    continue
+                if cat.id == "jogos_dados":
+                    falhou_item = False
+                    for c in item.caminhos:
+                        if os.path.islink(c) or os.path.ismount(c) or tem_montagem(c) or e_protegido(c, pastas):
+                            falhou_item = True
+                            continue
+                        r = rodar(["gio", "trash", "--", c], tempo=600)
+                        if r.returncode != 0 or os.path.lexists(c):
+                            falhou_item = True
+                    restaram += int(falhou_item)
                     continue
                 saiu = (not e_protegido(c, pastas) and apagar(c) for c in item.caminhos)
                 # Na lixeira, a anotação de onde o arquivo estava só sai se ele saiu.
