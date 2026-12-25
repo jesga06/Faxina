@@ -27,7 +27,7 @@ class Categoria:
     grupo: str
 
 
-GRUPOS = ("Arquivos", "Sistema", "Rastros")
+GRUPOS = ("Arquivos", "Sistema", "Rastros", "Desenvolvimento")
 CATEGORIAS = [
     Categoria("lixeira", "ph-trash-symbolic", "Lixeira", "Arquivos que você já apagou", True, False, "Arquivos"),
     Categoria("externa", "ph-usb-symbolic", "Lixeira de pendrives e HDs externos",
@@ -49,6 +49,8 @@ CATEGORIAS = [
     Categoria("terminal", "ph-terminal-window-symbolic", "Histórico do terminal", "Comandos que você já digitou", False, False, "Rastros"),
     Categoria("atalhos", "ph-link-break-symbolic", "Atalhos quebrados",
               "Itens do menu que abrem programas que não existem mais", False, False, "Rastros"),
+    Categoria("dev_cache", "ph-code-symbolic", "Caches de desenvolvimento",
+              "Downloads recriáveis de pip, uv, poetry, npm, yarn, pnpm, cargo, go e gradle", False, False, "Desenvolvimento"),
 ]
 
 # Downloads grandes que ficam em ~/.cache, mas não são recriados sozinhos.
@@ -146,12 +148,139 @@ def alvos(cat):
                 pass
         return achados
     if cat == "cache":
-        return [c for c in dentro(pasta_cache()) if mantivel(c)]
+        dev_caminhos = {os.path.abspath(c): b for _, c, b in _dev_cache_entradas()}
+        achados = []
+        for c in dentro(pasta_cache()):
+            achados.extend(_expandir_cache(c, dev_caminhos))
+        return achados
     raise ValueError(cat)
 
 
+def _env_abs(nome):
+    valor = os.environ.get(nome)
+    return os.path.abspath(valor) if valor and os.path.isabs(valor) else ""
+
+
+def _esta_dentro(caminho, base):
+    base_abs = os.path.abspath(base)
+    caminho_abs = os.path.abspath(caminho)
+    try:
+        return os.path.commonpath([base_abs, caminho_abs]) == base_abs
+    except ValueError:
+        return False
+
+
+def _sem_symlink_ate(caminho, base):
+    """Confere que `caminho` e cada componente desde `base` não são symlinks."""
+    base_abs = os.path.abspath(base)
+    caminho_abs = os.path.abspath(caminho)
+    if not _esta_dentro(caminho_abs, base_abs):
+        return False
+    atual = base_abs
+    if os.path.islink(atual):
+        return False
+    if caminho_abs == base_abs:
+        return True
+    for parte in os.path.relpath(caminho_abs, base_abs).split(os.sep):
+        if not parte or parte == ".":
+            continue
+        atual = os.path.join(atual, parte)
+        if os.path.islink(atual):
+            return False
+    return True
+
+
+def _base_para(caminho, raiz_env=""):
+    home = casa()
+    if _esta_dentro(caminho, home):
+        return os.path.abspath(home)
+    if raiz_env and _esta_dentro(caminho, raiz_env):
+        return os.path.abspath(raiz_env)
+    return os.path.abspath(caminho)
+
+
+def _dev_cache_entradas():
+    """[(nome, caminho, base)] de caches recriáveis de ferramentas de desenvolvimento."""
+    cache = pasta_cache()
+    pip = _env_abs("PIP_CACHE_DIR")
+    uv = _env_abs("UV_CACHE_DIR")
+    npm = _env_abs("NPM_CONFIG_CACHE")
+    cargo = _env_abs("CARGO_HOME")
+    go = _env_abs("GOCACHE")
+    gradle = _env_abs("GRADLE_USER_HOME")
+
+    pares = [
+        ("Python (pip)", pip or os.path.join(cache, "pip"), pip or cache),
+        ("Python (uv)", uv or os.path.join(cache, "uv"), uv or cache),
+        ("Python (poetry)", os.path.join(cache, "pypoetry", "cache"), cache),
+        ("Node (npm)", npm or casa(".npm", "_cacache"), npm or casa()),
+        ("Node (yarn)", os.path.join(cache, "yarn"), cache),
+        ("Node (pnpm)", os.path.join(cache, "pnpm"), cache),
+        ("Rust (cargo)", os.path.join(cargo or casa(".cargo"), "registry", "cache"), cargo or casa()),
+        ("Go (build)", go or os.path.join(cache, "go-build"), go or cache),
+        ("Java (gradle)", os.path.join(gradle or casa(".gradle"), "caches"), gradle or casa()),
+    ]
+    return [(nome, caminho, _base_para(caminho, raiz)) for nome, caminho, raiz in pares]
+
+
+def dev_cache_alvos():
+    """[(nome, caminho)] de caches recriáveis de ferramentas de desenvolvimento."""
+    return [(nome, caminho) for nome, caminho, _ in _dev_cache_entradas()]
+
+
+def _dev_cache_seguro(caminho, base=None):
+    if base is None:
+        c_abs = os.path.abspath(caminho)
+        for _, c, b in _dev_cache_entradas():
+            if os.path.abspath(c) == c_abs:
+                base = b
+                break
+        else:
+            base = _base_para(caminho)
+    return (_sem_symlink_ate(caminho, base)
+            and os.path.isdir(caminho)
+            and not os.path.islink(caminho)
+            and not os.path.ismount(caminho)
+            and not tem_montagem(caminho))
+
+
+def _dev_cache_itens(pastas=None):
+    if pastas is None:
+        pastas = [*sempre_protegidas(), *config.protegidas()]
+    for nome_dev, caminho_dev, base_dev in _dev_cache_entradas():
+        if _dev_cache_seguro(caminho_dev, base_dev) and not e_protegido(caminho_dev, pastas):
+            tam = ocupado(caminho_dev)
+            if tam > 0:
+                yield Item(nome_dev, "Cache de desenvolvimento (recriável)", tam, [caminho_dev], curto(caminho_dev))
+
+
+def _expandir_cache(caminho, dev_caminhos):
+    if not mantivel(caminho):
+        return []
+    c_abs = os.path.abspath(caminho)
+    if c_abs in dev_caminhos:
+        if os.path.isdir(caminho) and not os.path.islink(caminho) and _sem_symlink_ate(caminho, dev_caminhos[c_abs]):
+            return []
+        return [caminho]
+    if os.path.isdir(caminho) and not os.path.islink(caminho):
+        if any(d.startswith(c_abs + os.sep) and os.path.isdir(d) and not os.path.islink(d) and _sem_symlink_ate(d, base)
+               for d, base in dev_caminhos.items()):
+            achados = []
+            for filho in dentro(caminho):
+                achados.extend(_expandir_cache(filho, dev_caminhos))
+            return achados
+    return [caminho]
+
+
+def disponivel(cat_id):
+    if cat_id == "dev_cache":
+        return any(_dev_cache_itens())
+    return True
+
+
 def mantivel(caminho):
-    return not os.path.basename(caminho).startswith(CACHE_MANTIDO) and not os.path.ismount(caminho)
+    nome = os.path.basename(caminho)
+    return not nome.startswith(CACHE_MANTIDO) and not os.path.ismount(caminho)
 
 
 # ---------- pastas protegidas ----------
@@ -469,6 +598,8 @@ def itens(cat):
     achados = []
     if cat == "sobras":
         achados = [Item(n, f"Versão {v}", t) for n, (v, t) in sobras().items()]
+    elif cat == "dev_cache":
+        achados = list(_dev_cache_itens())
     elif cat == "snaps":
         for nome, versao, rev in snaps_antigos():
             c = f"/var/lib/snapd/snaps/{nome}_{rev}.snap"
@@ -598,7 +729,12 @@ def limpar(escolhidos):
                 if item.dados[:1] == ("editar",):
                     restaram += e_protegido(item.caminhos[0], pastas) or not editar(item.dados[1], item.caminhos[0])
                     continue
-                saiu = (not e_protegido(c, pastas) and apagar(c) for c in item.caminhos)
+                saiu = (
+                    not e_protegido(c, pastas)
+                    and (cat.id != "dev_cache" or _dev_cache_seguro(c))
+                    and apagar(c)
+                    for c in item.caminhos
+                )
                 # Na lixeira, a anotação de onde o arquivo estava só sai se ele saiu.
                 restaram += not all(saiu if cat.id in ("lixeira", "externa") and item.nome != "Restos da lixeira" else list(saiu))
     if falha:

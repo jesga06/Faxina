@@ -2455,5 +2455,217 @@ class NovaVersao(ComPastaPropria):
         self.assertEqual(os.listdir(sobra), [])
 
 
+class DevCache(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.t = os.path.realpath(t.name)
+        env = mock.patch.dict(os.environ, HOME=self.t, XDG_CACHE_HOME=self.t + "/.cache", XDG_CONFIG_HOME=self.t + "/.config")
+        env.start()
+        self.addCleanup(env.stop)
+        for var in ("PIP_CACHE_DIR", "UV_CACHE_DIR", "NPM_CONFIG_CACHE", "CARGO_HOME", "GOCACHE", "GRADLE_USER_HOME"):
+            os.environ.pop(var, None)
+
+    def test_detecta_dev_cache_sem_duplicar_nem_tocar_bin_ou_modelos(self):
+        gravar(os.path.join(self.t, ".cache", "pip", "whl.bin"), b"p" * 4000)
+        gravar(os.path.join(self.t, ".npm", "_cacache", "obj"), b"n" * 4000)
+        gravar(os.path.join(self.t, ".cargo", "registry", "cache", "c.crate"), b"r" * 4000)
+        gravar(os.path.join(self.t, ".cargo", "bin", "rustc"), b"b" * 4000)
+        gravar(os.path.join(self.t, ".cache", "huggingface", "m.bin"), b"m" * 4000)
+        gravar(os.path.join(self.t, ".cache", "comum", "x.bin"), b"x" * 4000)
+
+        dev = limpeza.itens("dev_cache")
+        nomes_dev = {i.nome for i in dev}
+        self.assertEqual(nomes_dev, {"Python (pip)", "Node (npm)", "Rust (cargo)"})
+        self.assertFalse(any(".cargo/bin" in c for i in dev for c in i.caminhos))
+        self.assertEqual({i.nome for i in limpeza.itens("cache")}, {"comum"})
+        self.assertTrue(limpeza.disponivel("dev_cache"))
+        cat = next(c for c in limpeza.CATEGORIAS if c.id == "dev_cache")
+        self.assertIn("poetry", cat.descricao.lower())
+
+    def test_sem_symlink_ate_bloqueia_todos_os_pais(self):
+        fora = os.path.join(self.t, "fora")
+        casos = [
+            ("cache", ".cache", "pip/a.bin", ".cache/pip"),
+            ("pypoetry", ".cache/pypoetry", "cache/a.bin", ".cache/pypoetry/cache"),
+            ("npm", ".npm", "_cacache/a.bin", ".npm/_cacache"),
+            ("cargo", ".cargo", "registry/cache/a.crate", ".cargo/registry/cache"),
+            ("cargo_registry", ".cargo/registry", "cache/a.crate", ".cargo/registry/cache"),
+            ("gradle", ".gradle", "caches/a.jar", ".gradle/caches"),
+        ]
+        for rotulo, link_rel, arquivo_rel, alvo_rel in casos:
+            with self.subTest(rotulo):
+                home = os.path.join(self.t, f"h_{rotulo}")
+                os.makedirs(home, exist_ok=True)
+                destino = os.path.join(fora, rotulo)
+                sentinela = os.path.join(destino, arquivo_rel)
+                gravar(sentinela, b"s" * 4096)
+                link = os.path.join(home, link_rel)
+                os.makedirs(os.path.dirname(link), exist_ok=True)
+                os.symlink(destino, link)
+                alvo = os.path.join(home, alvo_rel)
+                with mock.patch.dict(os.environ, HOME=home, XDG_CACHE_HOME=os.path.join(home, ".cache"),
+                                     XDG_CONFIG_HOME=os.path.join(home, ".config")):
+                    self.assertFalse(limpeza._sem_symlink_ate(alvo, home))
+                    self.assertEqual(limpeza.itens("dev_cache"), [])
+                    self.assertFalse(limpeza.disponivel("dev_cache"))
+                    item = limpeza.Item(rotulo, "", 4096, [alvo], alvo)
+                    self.assertEqual(limpeza.limpar({"dev_cache": [item]}), 1)
+                self.assertTrue(os.path.exists(sentinela))
+
+    def test_flatpak_e_arquivo_regular_homonimo_nao_sao_ocultados(self):
+        for nome in ("pip", "uv", "pypoetry", "yarn", "pnpm", "go-build"):
+            gravar(os.path.join(self.t, ".var", "app", "org.exemplo.App", "cache", nome, "x"), b"f" * 100)
+        arq_pip = os.path.join(self.t, ".cache", "pip")
+        gravar(arq_pip, b"r" * 100)
+
+        cache_itens = limpeza.itens("cache")
+        flatpak = next(i for i in cache_itens if i.nome == "org.exemplo.App")
+        self.assertEqual(
+            {os.path.basename(c) for c in flatpak.caminhos},
+            {"pip", "uv", "pypoetry", "yarn", "pnpm", "go-build"},
+        )
+        self.assertIn(arq_pip, [c for i in cache_itens for c in i.caminhos])
+        self.assertEqual(limpeza.itens("dev_cache"), [])
+        self.assertFalse(limpeza.disponivel("dev_cache"))
+
+    def test_pypoetry_desce_sem_ocultar_virtualenvs_nem_artifacts(self):
+        gravar(os.path.join(self.t, ".cache", "pypoetry", "cache", "pkg.whl"), b"c" * 4096)
+        gravar(os.path.join(self.t, ".cache", "pypoetry", "virtualenvs", "env1", "py"), b"v" * 100)
+        gravar(os.path.join(self.t, ".cache", "pypoetry", "artifacts", "a.whl"), b"a" * 100)
+
+        dev = limpeza.itens("dev_cache")
+        self.assertEqual([i.nome for i in dev], ["Python (poetry)"])
+        self.assertEqual(dev[0].caminhos, [os.path.join(self.t, ".cache", "pypoetry", "cache")])
+
+        cache_caminhos = {c for i in limpeza.itens("cache") for c in i.caminhos}
+        self.assertNotIn(os.path.join(self.t, ".cache", "pypoetry", "cache"), cache_caminhos)
+        self.assertIn(os.path.join(self.t, ".cache", "pypoetry", "virtualenvs"), cache_caminhos)
+        self.assertIn(os.path.join(self.t, ".cache", "pypoetry", "artifacts"), cache_caminhos)
+
+    def test_disponivel_respeita_vazio_symlink_e_protegidas(self):
+        # Pasta vazia (0 bytes).
+        pip_dir = os.path.join(self.t, ".cache", "pip")
+        os.makedirs(pip_dir)
+        with mock.patch.object(limpeza, "ocupado", return_value=0):
+            self.assertFalse(limpeza.disponivel("dev_cache"))
+
+        # Symlink na folha.
+        destino = os.path.join(self.t, "real_uv")
+        gravar(os.path.join(destino, "x"), b"u" * 4096)
+        os.makedirs(os.path.join(self.t, ".cache"), exist_ok=True)
+        os.symlink(destino, os.path.join(self.t, ".cache", "uv"))
+        self.assertFalse(limpeza.disponivel("dev_cache"))
+
+        # Pasta válida mas protegida.
+        gravar(os.path.join(pip_dir, "pkg.whl"), b"p" * 4096)
+        self.assertTrue(limpeza.disponivel("dev_cache"))
+        config.proteger(pip_dir)
+        self.assertFalse(limpeza.disponivel("dev_cache"))
+        self.assertEqual(limpeza.itens("dev_cache"), [])
+
+    def test_demonstracao_disponivel_isolado(self):
+        codigo = """
+from faxina import demonstracao as d, limpeza
+d.ativar()
+assert limpeza.disponivel("dev_cache") is True
+assert limpeza.disponivel("inexistente") is False
+assert all(limpeza.disponivel(c.id) for c in limpeza.CATEGORIAS)
+"""
+        r = subprocess.run([sys.executable, "-B", "-c", codigo],
+                           cwd=os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_variaveis_de_ambiente_customizadas(self):
+        custom = os.path.join(self.t, "custom")
+        env = {
+            "PIP_CACHE_DIR": os.path.join(custom, "pip"),
+            "UV_CACHE_DIR": os.path.join(custom, "uv"),
+            "NPM_CONFIG_CACHE": os.path.join(custom, "npm"),
+            "CARGO_HOME": os.path.join(custom, "cargo"),
+            "GOCACHE": os.path.join(custom, "go"),
+            "GRADLE_USER_HOME": os.path.join(custom, "gradle"),
+        }
+        gravar(os.path.join(env["PIP_CACHE_DIR"], "p.bin"), b"1" * 1024)
+        gravar(os.path.join(env["UV_CACHE_DIR"], "u.bin"), b"2" * 1024)
+        gravar(os.path.join(env["NPM_CONFIG_CACHE"], "_cacache", "n.bin"), b"3" * 1024)
+        gravar(os.path.join(env["CARGO_HOME"], "registry", "cache", "c.crate"), b"4" * 1024)
+        gravar(os.path.join(env["GOCACHE"], "g.bin"), b"5" * 1024)
+        gravar(os.path.join(env["GRADLE_USER_HOME"], "caches", "j.jar"), b"6" * 1024)
+        with mock.patch.dict(os.environ, env):
+            achados = {i.nome: i.caminhos[0] for i in limpeza.itens("dev_cache")}
+        self.assertEqual(achados, {
+            "Python (pip)": env["PIP_CACHE_DIR"],
+            "Python (uv)": env["UV_CACHE_DIR"],
+            "Node (npm)": env["NPM_CONFIG_CACHE"],
+            "Rust (cargo)": os.path.join(env["CARGO_HOME"], "registry", "cache"),
+            "Go (build)": env["GOCACHE"],
+            "Java (gradle)": os.path.join(env["GRADLE_USER_HOME"], "caches"),
+        })
+        # Caminhos relativos são ignorados.
+        with mock.patch.dict(os.environ, PIP_CACHE_DIR="relativo/pip"):
+            alvos = dict(limpeza.dev_cache_alvos())
+        self.assertEqual(alvos["Python (pip)"], os.path.join(self.t, ".cache", "pip"))
+
+    def test_aplicar_selecao_soma_apenas_uma_vez(self):
+        import types
+        from faxina import telas
+
+        class CaixaFalsa:
+            def __init__(self, obj):
+                self.obj = obj
+                self.ativo = False
+
+            def set_active(self, valor):
+                if self.ativo != valor:
+                    self.ativo = valor
+                    if not self.obj._ajustando_selecao:
+                        self.obj.somar()
+
+            def get_active(self):
+                return self.ativo
+
+        class LinhaFalsa:
+            def __init__(self):
+                self.visivel = True
+
+            def set_visible(self, valor):
+                self.visivel = valor
+
+        falsa = types.SimpleNamespace(_ajustando_selecao=False, chamadas=0)
+        falsa.somar = lambda: setattr(falsa, "chamadas", falsa.chamadas + 1)
+        falsa.caixas = {c.id: CaixaFalsa(falsa) for c in limpeza.CATEGORIAS}
+        falsa.linhas = {c.id: LinhaFalsa() for c in limpeza.CATEGORIAS}
+        falsa.secoes = {g: LinhaFalsa() for g in limpeza.GRUPOS}
+
+        with mock.patch.object(limpeza, "disponivel", side_effect=lambda cid: cid != "dev_cache"):
+            telas.Limpeza.aplicar_selecao(falsa, padrao=True)
+            self.assertEqual(falsa.chamadas, 1)
+            self.assertFalse(falsa._ajustando_selecao)
+            telas.Limpeza.aplicar_selecao(falsa, padrao=False)
+            self.assertEqual(falsa.chamadas, 2)
+            self.assertFalse(falsa._ajustando_selecao)
+            # Reavaliação de disponibilidade desmarca categoria indisponível e oculta seção vazia.
+            falsa.caixas["dev_cache"].ativo = True
+            telas.Limpeza._atualizar_disponibilidade(falsa)
+            self.assertFalse(falsa.linhas["dev_cache"].visivel)
+            self.assertFalse(falsa.secoes["Desenvolvimento"].visivel)
+            self.assertFalse(falsa.caixas["dev_cache"].ativo)
+            # Exceção durante set_active restaura _ajustando_selecao via finally.
+            with mock.patch.object(falsa.caixas["lixeira"], "set_active", side_effect=RuntimeError("boom")):
+                with self.assertRaises(RuntimeError):
+                    telas.Limpeza.aplicar_selecao(falsa, padrao=True)
+            self.assertFalse(falsa._ajustando_selecao)
+
+    def test_icone_ph_code_symbolic_no_gresource(self):
+        from gi.repository import Gio, GLib
+        dados = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "dados")
+        with open(os.path.join(dados, "icones.gresource"), "rb") as arq:
+            juntos = Gio.Resource.new_from_data(GLib.Bytes.new(arq.read()))
+        onde = "/local/faxina/icones/scalable/actions/"
+        self.assertIn("ph-code-symbolic.svg", juntos.enumerate_children(onde, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

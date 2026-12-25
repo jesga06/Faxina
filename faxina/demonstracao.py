@@ -39,6 +39,8 @@ ITENS = {
     "programas": [_item("VLC", "Só a lista de recentes", 2048, "~/.config/vlc")], "terminal": [_item("Terminal (bash)", "", 24576, "~/.bash_history")],
     "falhas": [], "registros": [_item("system@0006.journal", "De 02/12/2026", 128 * MB, "/var/log/journal")],
     "recentes": [_item("Lista de documentos recentes", "Só a lista é apagada", 4096, "~/.local/share/recently-used.xbel")], "atalhos": [],
+    "dev_cache": [_item("Python (pip)", "Cache de desenvolvimento (recriável)", 310 * MB, "~/.cache/pip"),
+                  _item("Node (npm)", "Cache de desenvolvimento (recriável)", 540 * MB, "~/.npm/_cacache")],
 }
 
 
@@ -210,6 +212,7 @@ def ativar(telas_sistema=None):
     fontes.listar_tudo = lambda: (list(APPS), [])
     vistos.marcar = lambda apps, erros: (apps, erros)
     limpeza.itens = lambda cat: list(ITENS[cat])
+    limpeza.disponivel = lambda cat: cat in ITENS
     atualizacoes.procurar = _atualizacoes
     novaversao.lembrada, novaversao.esta_na_hora, novaversao.sozinho = lambda: (VERSAO, time.time() - 3600), lambda: False, lambda: True
     espaco.retratar = _retrato

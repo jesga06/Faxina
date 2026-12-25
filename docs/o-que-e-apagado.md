@@ -26,6 +26,7 @@ Entregar a limpeza do computador para um programa pede confiança. Esta página 
 | Recentes dos programas | VLC, LibreOffice, mpv e Editor de Texto | |
 | Histórico do terminal | Os comandos que você digitou | |
 | Atalhos quebrados | Itens do menu que abrem programas que não existem mais | |
+| Caches de desenvolvimento | Downloads recriáveis de pip, uv, poetry, npm, yarn, pnpm, cargo, go e gradle. Binários e modelos de IA não são tocados | |
 
 ### O que fica mesmo dentro do cache
 
