@@ -8,6 +8,7 @@ Entregar a limpeza do computador para um programa pede confiança. Esta página 
 - **Só sai o que estava na lista.** Se um arquivo chegar à lixeira depois da revisão, ele fica. A exceção são os pacotes baixados, os relatórios de falha e os registros antigos, que o próprio sistema limpa por inteiro.
 - **Sozinho, ele não apaga nada.** O lembrete só avisa.
 - **Nada sai do seu computador.** Não há conta, estatística nem envio de dados. A internet serve para buscar atualizações e baixar pacotes. Ao abrir, no máximo uma vez por hora, o Faxina também pergunta ao GitHub qual é a versão mais nova dele, sem mandar nada sobre você. Dá para desligar em **Atualizações**.
+- **Pastas remotas ficam intactas.** Pastas de rede ou da nuvem montadas no computador (como `rclone`, `sshfs`, `nfs` e `cifs`) nunca são varridas nem apagadas na Limpeza, em Espaço, nas sobras de aplicativos ou no Triturador.
 
 ## Limpeza
 
