@@ -12,6 +12,7 @@ ROTULOS = {fontes.DEB: "Sistema (.deb)", fontes.RPM: "Sistema (.rpm)", fontes.FL
            fontes.APPIMAGE: "AppImage", fontes.LOCAL: "Instalado à mão"}
 FILTROS = [("Todos", None), ("Sistema", fontes.SISTEMA), ("Flatpak", fontes.FLATPAK),
            ("Snap", fontes.SNAP), ("AppImage", fontes.APPIMAGE), ("Locais", fontes.LOCAL)]
+ORDENS = [("Aplicativo", "nome"), ("Instalado", "data"), ("Tamanho", "tamanho")]
 
 
 def tamanho(n):
@@ -278,6 +279,8 @@ class Aplicativos(Adw.Bin):
         super().__init__()
         self.janela = janela
         self.filtro = None
+        self.ordem = "nome"
+        self.ordem_reversa = False
         self.carregando = False
         tudo = coluna(16)
         self.busca = Gtk.SearchEntry(placeholder_text="Buscar aplicativo", css_classes=["busca"])
@@ -293,12 +296,43 @@ class Aplicativos(Adw.Bin):
         fila.append(self.botao_backups)
         tudo.append(fila)
 
-        self.lista = lista()
+        self.grupo_data = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        self.grupo_tamanho = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        self.grupo_acao = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+
+        self.cabeca = Gtk.Box(spacing=6, css_classes=["cabeca-tabela"])
+        self.botoes_ordem = {}
+        for rotulo, chave in ORDENS:
+            botao = Gtk.Button(label=rotulo, css_classes=["flat", "coluna-cabeca"], tooltip_text=f"Ordenar por {rotulo.lower()}")
+            botao.connect("clicked", lambda _, c=chave: self.clicar_coluna(c))
+            if chave == "nome":
+                botao.set_hexpand(True)
+                botao.set_halign(Gtk.Align.START)
+            elif chave == "data":
+                botao.set_halign(Gtk.Align.END)
+                self.grupo_data.add_widget(botao)
+            else:
+                botao.set_halign(Gtk.Align.END)
+                self.grupo_tamanho.add_widget(botao)
+            self.botoes_ordem[chave] = (botao, rotulo)
+            self.cabeca.append(botao)
+        espaco_acao = Gtk.Box()
+        self.grupo_acao.add_widget(espaco_acao)
+        self.cabeca.append(espaco_acao)
+
+        self.lista = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["tabela-apps"], valign=Gtk.Align.START)
         self.lista.set_filter_func(self.visivel)
+        self.lista.set_sort_func(self.comparar)
+
+        self.cartao_apps = coluna(0, css_classes=["boxed-list"], valign=Gtk.Align.START, overflow=Gtk.Overflow.HIDDEN)
+        self.cartao_apps.append(self.cabeca)
+        self.cartao_apps.append(self.lista)
+
         self.estado = texto("Procurando aplicativos…", "apoio", margin_top=28)
-        tudo.append(self.lista)
+        tudo.append(self.cartao_apps)
         tudo.append(self.estado)
         self.set_child(pagina(tudo, 696))
+        self.atualizar_cabeca()
         self.filtrar()
 
     def carregar(self):
@@ -311,6 +345,9 @@ class Aplicativos(Adw.Bin):
     def ao_carregar(self, resultado, erro):
         self.carregando = False
         apps, erros = resultado if resultado else ([], [str(erro)])
+        for linha in linhas(self.lista):
+            for grupo, widget in zip((self.grupo_data, self.grupo_tamanho, self.grupo_acao), linha.colunas):
+                grupo.remove_widget(widget)
         self.lista.remove_all()
         for app in apps:
             self.lista.append(self.criar_linha(app))
@@ -318,18 +355,49 @@ class Aplicativos(Adw.Bin):
             self.janela.anotar(e)
         if erros:
             self.janela.avisar("Parte dos aplicativos não pôde ser lida")
+        self.lista.invalidate_sort()
         self.filtrar()
 
     def criar_linha(self, app):
         linha = Adw.ActionRow(title=esc(app.nome), subtitle=ROTULOS[app.tipo])
         linha.app = app
         linha.add_prefix(icone_app(self, app.icone, 40))
-        linha.add_suffix(texto(fontes.tamanho_legivel(app.tamanho), "apoio", "numero"))
+        data = texto(fontes.data_legivel(app.instalado_em) or "—", "apoio", "numero", xalign=1)
+        tam = texto(fontes.tamanho_legivel(app.tamanho), "numero", xalign=1)
         botao = Gtk.Button(icon_name="ph-trash-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
                            tooltip_text=f"Remover {app.nome}")
         botao.connect("clicked", lambda *_: self.pedir_remocao(app))
+        self.grupo_data.add_widget(data)
+        self.grupo_tamanho.add_widget(tam)
+        self.grupo_acao.add_widget(botao)
+        linha.colunas = (data, tam, botao)
+        linha.add_suffix(data)
+        linha.add_suffix(tam)
         linha.add_suffix(botao)
         return linha
+
+    def clicar_coluna(self, criterio):
+        if self.ordem == criterio:
+            self.ordem_reversa = not self.ordem_reversa
+        else:
+            self.ordem = criterio
+            self.ordem_reversa = False
+        self.atualizar_cabeca()
+        self.lista.invalidate_sort()
+
+    def atualizar_cabeca(self):
+        for chave, (botao, rotulo) in self.botoes_ordem.items():
+            if chave == self.ordem:
+                crescente = self.ordem_reversa if chave != "nome" else not self.ordem_reversa
+                seta = "↑" if crescente else "↓"
+                botao.set_label(f"{rotulo} {seta}")
+                botao.add_css_class("ativa")
+            else:
+                botao.set_label(rotulo)
+                botao.remove_css_class("ativa")
+
+    def comparar(self, a, b):
+        return fontes.comparar_apps(a.app, b.app, self.ordem, self.ordem_reversa)
 
     def trocar_filtro(self, tipo):
         self.filtro = tipo
@@ -344,7 +412,7 @@ class Aplicativos(Adw.Bin):
     def filtrar(self):
         self.lista.invalidate_filter()
         algum = any(self.visivel(x) for x in linhas(self.lista))
-        self.lista.set_visible(algum)
+        self.cartao_apps.set_visible(algum)
         self.estado.set_visible(not algum)
         self.estado.set_label("Procurando aplicativos…" if self.carregando else "Nenhum aplicativo encontrado.")
 

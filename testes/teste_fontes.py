@@ -130,6 +130,90 @@ class Leitura(unittest.TestCase):
             self.assertEqual({a.nome for a in apps}, {"Meu", "outro"})
             meu = next(a for a in apps if a.nome == "Meu")
             self.assertEqual(meu.atalhos, [t + "/menu/m.desktop"])
+            self.assertGreater(meu.instalado_em, 0)
+
+    def test_ordenacao_e_datas(self):
+        self.assertEqual(f.data_legivel(0), "")
+        self.assertEqual(f.data_legivel(-1), "")
+        ts = time.mktime((2026, 5, 10, 12, 0, 0, 0, 0, -1))
+        self.assertEqual(f.data_legivel(ts), "10/05/2026")
+
+        apps = [
+            f.App(f.DEB, "z", "Zeta", tamanho=100, instalado_em=1000.0),
+            f.App(f.DEB, "a", "Alfa", tamanho=500, instalado_em=0.0),
+            f.App(f.DEB, "b", "Beta", tamanho=500, instalado_em=2000.0),
+            f.App(f.DEB, "c", "gama", tamanho=200, instalado_em=2000.0),
+        ]
+        self.assertEqual([a.nome for a in f.ordenar_apps(apps, "nome")], ["Alfa", "Beta", "gama", "Zeta"])
+        self.assertEqual([a.nome for a in f.ordenar_apps(apps, "nome", reverso=True)], ["Zeta", "gama", "Beta", "Alfa"])
+        self.assertEqual([a.nome for a in f.ordenar_apps(apps, "tamanho")], ["Alfa", "Beta", "gama", "Zeta"])
+        self.assertEqual([a.nome for a in f.ordenar_apps(apps, "tamanho", reverso=True)], ["Zeta", "gama", "Alfa", "Beta"])
+        # Na data: mais recentes primeiro, desempate por nome, sem data sempre no final.
+        self.assertEqual([a.nome for a in f.ordenar_apps(apps, "data")], ["Beta", "gama", "Zeta", "Alfa"])
+        self.assertEqual([a.nome for a in f.ordenar_apps(apps, "data", reverso=True)], ["Zeta", "Beta", "gama", "Alfa"])
+        # comparar_apps deve coincidir com ordenar_apps em todos os modos.
+        self.assertLess(f.comparar_apps(apps[1], apps[0], "nome"), 0)
+        self.assertGreater(f.comparar_apps(apps[1], apps[0], "nome", True), 0)
+        self.assertLess(f.comparar_apps(apps[1], apps[0], "tamanho"), 0)
+        self.assertGreater(f.comparar_apps(apps[1], apps[0], "tamanho", True), 0)
+        self.assertGreater(f.comparar_apps(apps[1], apps[0], "data"), 0)
+        self.assertGreater(f.comparar_apps(apps[1], apps[0], "data", True), 0)
+
+    def test_data_instalacao_fontes(self):
+        with tempfile.TemporaryDirectory() as t:
+            arq = t + "/app.bin"
+            gravar(arq, b"x")
+            os.utime(arq, (1700000000, 1700000000))
+            self.assertEqual(f.data_instalacao_arquivo(arq), 1700000000.0)
+            self.assertEqual(f.data_instalacao_arquivo(t + "/nao-existe"), 0.0)
+
+            deb_dir = t + "/dpkg-info"
+            gravar(deb_dir + "/vlc.list", "/usr/bin/vlc\n")
+            os.utime(deb_dir + "/vlc.list", (1710000000, 1710000000))
+            self.assertEqual(f.data_instalacao_deb("vlc:amd64", deb_dir), 1710000000.0)
+            self.assertEqual(f.data_instalacao_deb("outro:amd64", deb_dir), 0.0)
+
+            fp_user = t + "/flatpak-user"
+            fp_sys = t + "/flatpak-sys"
+            os.makedirs(fp_user + "/app/org.a.App")
+            os.makedirs(fp_sys + "/app/org.b.App")
+            os.utime(fp_user + "/app/org.a.App", (1720000000, 1720000000))
+            os.utime(fp_sys + "/app/org.b.App", (1730000000, 1730000000))
+            with mock.patch.dict(os.environ, {"FLATPAK_USER_DIR": fp_user, "FLATPAK_SYSTEM_DIR": fp_sys}):
+                self.assertEqual(f.data_instalacao_flatpak("org.a.App", "user"), 1720000000.0)
+                self.assertEqual(f.data_instalacao_flatpak("org.b.App", "system"), 1730000000.0)
+                self.assertEqual(f.data_instalacao_flatpak("org.c.App", "custom"), 0.0)
+
+            snap_base = t + "/snap"
+            gravar(snap_base + "/desktop/applications/gimp_gimp.desktop",
+                   "[Desktop Entry]\nType=Application\nName=GIMP\n")
+            gravar(snap_base + "/snaps/gimp_5.snap", b"x" * 10)
+            os.utime(snap_base + "/snaps/gimp_5.snap", (1740000000, 1740000000))
+            snap_apps = f.interpretar_snap("Name Version Rev Tracking\ngimp 3 5 stable\n", snap_base)
+            self.assertEqual(snap_apps[0].instalado_em, 1740000000.0)
+
+            local_dir = t + "/local-apps"
+            casa = t + "/casa"
+            gravar(casa + "/.local/bin/meucli", "#!/bin/sh\n")
+            desktop = local_dir + "/meucli.desktop"
+            gravar(desktop, f"[Desktop Entry]\nType=Application\nName=MeuCLI\nExec={casa}/.local/bin/meucli\n")
+            os.utime(desktop, (1750000000, 1750000000))
+            with mock.patch.object(f.os.path, "expanduser", return_value=casa):
+                local_apps = f.listar_local(local_dir)
+            self.assertEqual(local_apps[0].instalado_em, 1750000000.0)
+
+    def test_listar_rpm_tamanho_e_data(self):
+        with tempfile.TemporaryDirectory() as t:
+            desk = t + "/vlc.desktop"
+            gravar(desk, "[Desktop Entry]\nType=Application\nName=VLC\nIcon=vlc\n")
+            with mock.patch.object(f.shutil, "which", return_value="/usr/bin/rpm"), \
+                    mock.patch.object(f, "rodar", side_effect=[
+                        resposta(saida=f"{desk}\x1fvlc\x1e"),
+                        resposta(saida="vlc\t1000\t1700000000\nvlc\t2048\t1705000000\n"),
+                    ]):
+                apps = f.listar_rpm(t)
+            self.assertEqual(len(apps), 1)
+            self.assertEqual((apps[0].id, apps[0].tamanho, apps[0].instalado_em), ("vlc", 2048, 1705000000.0))
 
 
 class Remocao(unittest.TestCase):

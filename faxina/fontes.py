@@ -11,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass, field
 
 DEB, RPM, FLATPAK, SNAP, APPIMAGE, LOCAL = "deb", "rpm", "flatpak", "snap", "appimage", "local"
@@ -98,6 +99,7 @@ class App:
     escopo: str = ""  # flatpak: "user" ou "system"
     atalhos: list = field(default_factory=list)  # outros arquivos que saem junto (AppImage e instalados à mão)
     nomes: list = field(default_factory=list)  # nomes exatos que ajudam a achar as sobras
+    instalado_em: float = 0.0  # timestamp Unix em segundos; 0 quando indisponível
 
 
 @dataclass
@@ -208,6 +210,68 @@ def tamanho_legivel(n):
     return f"{max(1, round(n / 1000))} KB"
 
 
+def data_legivel(ts):
+    if not ts or ts <= 0:
+        return ""
+    try:
+        return time.strftime("%d/%m/%Y", time.localtime(ts))
+    except (OSError, OverflowError, ValueError):
+        return ""
+
+
+def data_instalacao_arquivo(caminho):
+    try:
+        return float(os.path.getmtime(caminho))
+    except OSError:
+        return 0.0
+
+
+def data_instalacao_deb(pacote, base="/var/lib/dpkg/info"):
+    candidatos = [os.path.join(base, f"{pacote}.list")]
+    curto = pacote.split(":")[0]
+    if curto != pacote:
+        candidatos.append(os.path.join(base, f"{curto}.list"))
+    for caminho in candidatos:
+        ts = data_instalacao_arquivo(caminho)
+        if ts > 0:
+            return ts
+    return 0.0
+
+
+def data_instalacao_flatpak(app_id, escopo):
+    if escopo == "user":
+        base = os.environ.get("FLATPAK_USER_DIR") or os.path.expanduser("~/.local/share/flatpak")
+    elif escopo == "system":
+        base = os.environ.get("FLATPAK_SYSTEM_DIR") or "/var/lib/flatpak"
+    else:
+        return 0.0
+    return data_instalacao_arquivo(os.path.join(base, "app", app_id))
+
+
+def chave_ordenacao(app, criterio="nome", reverso=False):
+    nome = app.nome.casefold()
+    if criterio == "tamanho":
+        return (app.tamanho if reverso else -app.tamanho, nome)
+    if criterio == "data":
+        if app.instalado_em <= 0:
+            return (True, 0.0, nome)
+        return (False, app.instalado_em if reverso else -app.instalado_em, nome)
+    return (nome,)
+
+
+def comparar_apps(a, b, criterio="nome", reverso=False):
+    x = chave_ordenacao(a, criterio, reverso)
+    y = chave_ordenacao(b, criterio, reverso)
+    cmp = (x > y) - (x < y)
+    return -cmp if (criterio == "nome" and reverso) else cmp
+
+
+def ordenar_apps(apps, criterio="nome", reverso=False):
+    if criterio == "nome":
+        return sorted(apps, key=lambda a: a.nome.casefold(), reverse=reverso)
+    return sorted(apps, key=lambda a: chave_ordenacao(a, criterio, reverso))
+
+
 def protegido(pacote):
     nome = pacote.split(":")[0]
     return nome in PROTEGIDOS or nome.startswith(PREFIXOS_PROTEGIDOS)
@@ -255,7 +319,8 @@ def listar_deb(pasta="/usr/share/applications"):
         if caminho in arquivos and pacote not in apps and not protegido(pacote):
             d = arquivos[caminho]
             apps[pacote] = App(DEB, pacote, d["Name"], icone=d.get("Icon", ""),
-                               nomes=[pacote.split(":")[0], *nomes_do_atalho(caminho, d)])
+                               nomes=[pacote.split(":")[0], *nomes_do_atalho(caminho, d)],
+                               instalado_em=data_instalacao_deb(pacote))
     if apps:
         r = rodar(["dpkg-query", "-W", "-f=${binary:Package}\t${Package}\t${Installed-Size}\n", *apps])
         for linha in r.stdout.splitlines():
@@ -314,11 +379,14 @@ def listar_rpm(pasta="/usr/share/applications"):
             apps[pacote] = App(RPM, pacote, d["Name"], icone=d.get("Icon", ""),
                                nomes=[pacote, *nomes_do_atalho(caminho, d)])
     if apps:
-        r = rodar(["rpm", "-q", "--qf", "%{NAME}\t%{SIZE}\n", "--", *apps])
+        r = rodar(["rpm", "-q", "--qf", "%{NAME}\t%{SIZE}\t%{INSTALLTIME}\n", "--", *apps])
         for linha in r.stdout.splitlines():
-            nome, bytes_ = (linha.split("\t") + [""])[:2]
-            if nome in apps and bytes_.isdigit():
-                apps[nome].tamanho = int(bytes_)
+            nome, bytes_, instalado = (linha.split("\t") + ["", ""])[:3]
+            if nome in apps:
+                if bytes_.isdigit():
+                    apps[nome].tamanho = int(bytes_)
+                if instalado.isdigit():
+                    apps[nome].instalado_em = max(apps[nome].instalado_em, float(int(instalado)))
     return list(apps.values())
 
 
@@ -332,7 +400,8 @@ def interpretar_flatpak(saida):
         p = linha.split("\t")
         if len(p) >= 4 and p[0]:
             escopo = "user" if p[3].strip() == "user" else p[3].strip()
-            apps.append(App(FLATPAK, p[0], p[1] or p[0], tamanho_em_bytes(p[2]), p[0], escopo))
+            apps.append(App(FLATPAK, p[0], p[1] or p[0], tamanho_em_bytes(p[2]), p[0], escopo,
+                            instalado_em=data_instalacao_flatpak(p[0], escopo)))
     return apps
 
 
@@ -354,11 +423,13 @@ def interpretar_snap(saida, base="/var/lib/snapd"):
         for caminho in sorted(glob.glob(f"{base}/desktop/applications/{nome}_*.desktop"), key=len):
             d = ler_desktop(caminho)
             if aparece_no_menu(d):
+                snap_arq = f"{base}/snaps/{nome}_{revisao}.snap"
                 try:
-                    tamanho = os.path.getsize(f"{base}/snaps/{nome}_{revisao}.snap")
+                    tamanho = os.path.getsize(snap_arq)
                 except OSError:
                     tamanho = 0
-                apps.append(App(SNAP, nome, d["Name"], tamanho, d.get("Icon", "")))
+                apps.append(App(SNAP, nome, d["Name"], tamanho, d.get("Icon", ""),
+                                instalado_em=data_instalacao_arquivo(snap_arq)))
                 break
     return apps
 
@@ -409,7 +480,8 @@ def listar_appimage(pastas=None, atalhos=None):
             if ligados:
                 nome, icone = ligados[0][1]["Name"] or nome, ligados[0][1].get("Icon", "")
             apps.append(App(APPIMAGE, real, nome, os.path.getsize(real), icone, atalhos=[c for c, _ in ligados],
-                            nomes=[nome, *(n for c, d in ligados for n in nomes_do_atalho(c, d))]))
+                            nomes=[nome, *(n for c, d in ligados for n in nomes_do_atalho(c, d))],
+                            instalado_em=data_instalacao_arquivo(real)))
     return apps
 
 
@@ -441,7 +513,8 @@ def listar_local(atalhos=None):
         if icone and "/" not in icone:
             junto += glob.glob(os.path.join(casa, ".local/share/icons/*/*/apps", glob.escape(icone) + ".*"))
         tamanho = sum(os.path.getsize(c) for c in (caminho, *junto))
-        apps.append(App(LOCAL, caminho, d["Name"], tamanho, icone, atalhos=junto, nomes=nomes_do_atalho(caminho, d)))
+        apps.append(App(LOCAL, caminho, d["Name"], tamanho, icone, atalhos=junto, nomes=nomes_do_atalho(caminho, d),
+                        instalado_em=data_instalacao_arquivo(caminho)))
     return apps
 
 
@@ -460,7 +533,7 @@ def listar_tudo():
             apps += funcao()
         except Exception as e:  # noqa: BLE001
             erros.append(f"{nome}: {e}")
-    return sorted(apps, key=lambda a: a.nome.casefold()), erros
+    return ordenar_apps(apps), erros
 
 
 # ---------- remoção ----------
