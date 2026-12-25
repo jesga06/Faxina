@@ -2455,5 +2455,68 @@ class NovaVersao(ComPastaPropria):
         self.assertEqual(os.listdir(sobra), [])
 
 
+class Jogos(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.t = os.path.realpath(t.name)
+        env = mock.patch.dict(os.environ, HOME=self.t, XDG_CACHE_HOME=self.t + "/.cache", XDG_CONFIG_HOME=self.t + "/.config",
+                              XDG_DATA_HOME=self.t + "/.local/share", HERONITE_DATA_DIR="")
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_steam_deduplica_symlink_e_bibliotecas_fail_closed(self):
+        from faxina import jogos
+        steam = os.path.join(self.t, ".local", "share", "Steam")
+        os.makedirs(os.path.join(steam, "steamapps", "compatdata", "100"))
+        os.makedirs(os.path.join(steam, "steamapps", "compatdata", "200"))
+        os.makedirs(os.path.join(steam, "steamapps", "compatdata", str(2**31 + 5)))
+        gravar(os.path.join(steam, "steamapps", "appmanifest_100.acf"), '"AppState" { "appid" "100" }')
+        os.makedirs(os.path.join(self.t, ".steam"))
+        os.symlink(steam, os.path.join(self.t, ".steam", "steam"))
+
+        # Biblioteca adicional ausente: deve falhar fechado e não listar nenhum prefixo órfão.
+        lib_ausente = os.path.join(self.t, "disco-fora")
+        gravar(os.path.join(steam, "steamapps", "libraryfolders.vdf"), f'"libraryfolders" {{ "1" {{ "path" "{lib_ausente}" }} }}')
+        self.assertEqual(jogos.itens_prefixos_orfaos(), [])
+
+        # Agora com a biblioteca acessível e sem manifesto para o 200.
+        os.makedirs(os.path.join(lib_ausente, "steamapps"))
+        orfaos = jogos.itens_prefixos_orfaos()
+        self.assertEqual([i.nome for i in orfaos], ["Steam: prefixo 200"])
+
+    def test_heronite_heroic_lutris_shaders_e_sem_dupla_contagem(self):
+        from faxina import jogos
+        gravar(os.path.join(self.t, ".cache", "heronite", "thumbs", "a.png"), b"x" * 9000)
+        gravar(os.path.join(self.t, ".cache", "heronite", "protondb", "p.json"), b"{}" * 500)
+        gravar(os.path.join(self.t, ".cache", "mesa_shader_cache", "s.bin"), b"s" * 5000)
+        gravar(os.path.join(self.t, ".cache", "lutris", "banners", "b.png"), b"b" * 4000)
+        gravar(os.path.join(self.t, ".cache", "app-comum", "c.bin"), b"c" * 4000)
+        gravar(os.path.join(self.t, ".config", "heroic", "images-cache", "i.png"), b"i" * 4000)
+        custom = os.path.join(self.t, "custom-heronite")
+        gravar(os.path.join(custom, ".heronite", "cache", "store-media", "m.jpg"), b"m" * 4000)
+        with mock.patch.dict(os.environ, HERONITE_DATA_DIR=custom), mock.patch.object(limpeza, "rodando", return_value=False):
+            itens_j = jogos.itens_cache()
+            nomes_j = {i.nome for i in itens_j}
+            self.assertIn("Heronite: thumbs", nomes_j)
+            self.assertIn("Heronite: store-media", nomes_j)
+            self.assertIn("Heroic: images-cache", nomes_j)
+            self.assertIn("Lutris: banners", nomes_j)
+            self.assertIn("Shaders GPU: mesa_shader_cache", nomes_j)
+            # Não deve aparecer duplicado em cache geral.
+            nomes_c = {i.nome for i in limpeza.itens("cache")}
+            self.assertEqual(nomes_c, {"app-comum"})
+
+    def test_jogos_dados_vai_para_lixeira_e_nunca_apagar(self):
+        prefixo = os.path.join(self.t, "prefixo-200")
+        gravar(os.path.join(prefixo, "pfx"), "save")
+        item = limpeza.Item("Steam: prefixo 200", "", 10, [prefixo])
+        with mock.patch.object(limpeza, "apagar") as apagar, \
+                mock.patch.object(limpeza, "rodar", return_value=resposta(0)) as rodar:
+            limpeza.limpar({"jogos_dados": [item]})
+            apagar.assert_not_called()
+            rodar.assert_called_once_with(["gio", "trash", "--", prefixo], tempo=600)
+
+
 if __name__ == "__main__":
     unittest.main()

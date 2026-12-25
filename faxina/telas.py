@@ -117,11 +117,15 @@ class Limpeza(Adw.Bin):
         tudo.append(topo)
 
         corpos = {}
+        secoes = {}
+        visiveis = {}
         for nome in limpeza.GRUPOS:
             secao, corpos[nome] = coluna(10), lista()
             secao.append(texto(nome, "secao", xalign=0))
             secao.append(corpos[nome])
             tudo.append(secao)
+            secoes[nome] = secao
+            visiveis[nome] = 0
         for c in limpeza.CATEGORIAS:
             linha = Adw.ActionRow(title=c.nome, subtitle=c.descricao)
             linha.add_prefix(Gtk.Image(icon_name=c.icone, pixel_size=22))
@@ -131,8 +135,14 @@ class Limpeza(Adw.Bin):
             linha.add_suffix(valor)
             linha.add_suffix(caixa)
             linha.set_activatable_widget(caixa)
+            ativa = limpeza.disponivel(c.id)
+            linha.set_visible(ativa)
+            if ativa:
+                visiveis[c.grupo] += 1
             corpos[c.grupo].append(linha)
             self.caixas[c.id], self.valores[c.id] = caixa, valor
+        for nome, secao in secoes.items():
+            secao.set_visible(visiveis[nome] > 0)
 
         pe = coluna(12, halign=Gtk.Align.CENTER)
         self.botao = Gtk.Button(label="Limpar selecionados", css_classes=["principal", "redondo"], halign=Gtk.Align.CENTER,
