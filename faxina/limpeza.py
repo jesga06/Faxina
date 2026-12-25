@@ -35,6 +35,8 @@ CATEGORIAS = [
     Categoria("miniaturas", "ph-image-symbolic", "Miniaturas", "Recriadas ao abrir as pastas de novo", True, False, "Arquivos"),
     Categoria("cache", "ph-stack-symbolic", "Cache de aplicativos",
               "Inclui os Flatpaks. Alguns apps podem abrir mais devagar na primeira vez", False, False, "Arquivos"),
+    Categoria("dados_orfaos", "ph-folder-symbolic", "Dados de apps removidos",
+              "Pastas que ficaram para trás após desinstalar programas. Vão para a lixeira", False, False, "Arquivos"),
     Categoria("pacotes", "ph-package-symbolic", "Pacotes baixados", "Instaladores que o sistema já usou", True, True, "Sistema"),
     Categoria("sobras", "ph-puzzle-piece-symbolic", "Pacotes que sobraram",
               "Vieram junto com programas que não usam mais eles", False, True, "Sistema"),
@@ -464,11 +466,44 @@ HISTORICOS = [(".bash_history", "Terminal (bash)"), (".zsh_history", "Terminal (
               (".python_history", "Python"), (".node_repl_history", "Node"), (".sqlite_history", "SQLite"), (".lesshst", "Buscas no less")]
 
 
-def itens(cat):
+def _raizes_orfaos(itens_orfaos):
+    raizes = set()
+    for item in itens_orfaos:
+        for c in item.caminhos:
+            raizes.add(os.path.abspath(c))
+            raizes.add(os.path.realpath(c))
+    return raizes
+
+
+def _sob_orfaos(caminho, raizes_orfaos):
+    if not raizes_orfaos:
+        return False
+    alvo = {os.path.abspath(caminho), os.path.realpath(caminho)}
+    return any(a == r or a.startswith(r + os.sep) for a in alvo for r in raizes_orfaos)
+
+
+def _tem_candidato_orfao(caminhos, dias_minimos=7):
+    limite = time.time() - dias_minimos * 86400
+    for c in caminhos:
+        try:
+            if os.lstat(c).st_mtime < limite:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _itens(cat, raizes_orfaos=None):
     """O que será apagado, item por item, do maior para o menor."""
     achados = []
     if cat == "sobras":
         achados = [Item(n, f"Versão {v}", t) for n, (v, t) in sobras().items()]
+    elif cat == "dados_orfaos":
+        from . import sobras as mod_sobras
+        achados = [
+            Item(os.path.basename(o.caminho), o.detalhe, o.tamanho, [o.caminho], curto(o.caminho))
+            for o in mod_sobras.orfaos()
+        ]
     elif cat == "snaps":
         for nome, versao, rev in snaps_antigos():
             c = f"/var/lib/snapd/snaps/{nome}_{rev}.snap"
@@ -494,7 +529,14 @@ def itens(cat):
         achados = [Item(nome, "Terminais abertos podem gravar de novo ao fechar" if "Terminal" in nome else "", ocupado(casa(c)), [casa(c)])
                    for c, nome in HISTORICOS if os.path.isfile(casa(c)) and os.path.getsize(casa(c))]
     else:
-        for c in alvos(cat):
+        alvos_cat = alvos(cat)
+        flatpak_pastas = glob.glob(casa(".var/app/*/cache")) if cat == "cache" else []
+        if cat == "cache" and raizes_orfaos is None:
+            candidatos = [*alvos_cat, *(os.path.dirname(p) for p in flatpak_pastas)]
+            raizes_orfaos = _raizes_orfaos(_itens("dados_orfaos")) if _tem_candidato_orfao(candidatos) else set()
+        for c in alvos_cat:
+            if cat == "cache" and _sob_orfaos(c, raizes_orfaos):
+                continue
             nome, detalhe = os.path.basename(c), ""
             if cat == "pacotes":
                 if partes := arch.partes_do_arquivo(c):
@@ -510,15 +552,26 @@ def itens(cat):
                 detalhe = f"De {dia(c)}"
             achados.append(Item(nome, detalhe, ocupado(c), [c]))
         if cat == "cache":
-            for pasta in glob.glob(casa(".var/app/*/cache")):
+            for pasta in flatpak_pastas:
+                if _sob_orfaos(pasta, raizes_orfaos):
+                    continue
                 # tmp está em uso enquanto o aplicativo está aberto.
-                partes = [c for c in dentro(pasta) if mantivel(c) and os.path.basename(c) not in ("tmp", *MODELOS)]
+                partes = [c for c in dentro(pasta) if mantivel(c) and os.path.basename(c) not in ("tmp", *MODELOS)
+                          and not _sob_orfaos(c, raizes_orfaos)]
                 if partes:
                     achados.append(Item(pasta.split(os.sep)[-2], "Cache do Flatpak", sum(map(ocupado, partes)), partes, curto(pasta)))
     pastas = [*sempre_protegidas(), *config.protegidas()]
     if cat not in RAIZ:
         achados = [i for i in achados if not any(e_protegido(c, pastas) for c in i.caminhos)]
     return sorted(achados, key=lambda i: (-i.tamanho, i.nome.casefold()))
+
+
+def itens(cat):
+    """O que será apagado, item por item, do maior para o menor."""
+    return _itens(cat)
+
+
+_ITENS_ORIGINAL = itens
 
 
 def tem_montagem(pasta, montados="/proc/self/mounts"):
@@ -563,7 +616,15 @@ def apagar(caminho):
 
 
 def medir():
-    return {c.id: sum(i.tamanho for i in itens(c.id)) for c in CATEGORIAS}
+    if itens is not _ITENS_ORIGINAL:
+        return {c.id: sum(i.tamanho for i in itens(c.id)) for c in CATEGORIAS}
+    orfaos = _itens("dados_orfaos")
+    raizes = _raizes_orfaos(orfaos)
+    totais = {}
+    for c in CATEGORIAS:
+        lista = orfaos if c.id == "dados_orfaos" else _itens(c.id, raizes)
+        totais[c.id] = sum(i.tamanho for i in lista)
+    return totais
 
 
 def comando_raiz(ids, snaps=()):
@@ -591,6 +652,7 @@ def limpar(escolhidos):
         if r.returncode != 0:
             falha = resumo_erro(r)  # o resto da limpeza não depende disto
     restaram = 0
+    raizes_orfaos = _raizes_orfaos(escolhidos.get("dados_orfaos", []))
     for cat in CATEGORIAS:
         if not cat.raiz:
             # Só o que a pessoa viu: o que chegou depois à lixeira fica.
@@ -598,7 +660,26 @@ def limpar(escolhidos):
                 if item.dados[:1] == ("editar",):
                     restaram += e_protegido(item.caminhos[0], pastas) or not editar(item.dados[1], item.caminhos[0])
                     continue
-                saiu = (not e_protegido(c, pastas) and apagar(c) for c in item.caminhos)
+                if cat.id == "dados_orfaos":
+                    falhou_item = False
+                    for c in item.caminhos:
+                        if (
+                            os.path.islink(c)
+                            or os.path.ismount(c)
+                            or tem_montagem(c)
+                            or e_protegido(c, pastas)
+                        ):
+                            falhou_item = True
+                            continue
+                        r = rodar(["gio", "trash", "--", c], tempo=600)
+                        if r.returncode != 0 or os.path.lexists(c):
+                            falhou_item = True
+                    restaram += int(falhou_item)
+                    continue
+                caminhos = [c for c in item.caminhos if not _sob_orfaos(c, raizes_orfaos)] if cat.id == "cache" else item.caminhos
+                if cat.id == "cache" and not caminhos:
+                    continue
+                saiu = (not e_protegido(c, pastas) and apagar(c) for c in caminhos)
                 # Na lixeira, a anotação de onde o arquivo estava só sai se ele saiu.
                 restaram += not all(saiu if cat.id in ("lixeira", "externa") and item.nome != "Restos da lixeira" else list(saiu))
     if falha:

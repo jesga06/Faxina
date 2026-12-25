@@ -136,8 +136,10 @@ class Previa:
     manter: list = field(default_factory=list)  # pacman: peças que não podem passar por sobra depois
 
 
-def rodar(args, tempo=60, pasta=None):
+def rodar(args, tempo=60, pasta=None, env_extra=None):
     env = dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="")
+    if env_extra:
+        env.update(env_extra)
     try:
         return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               errors="replace", env=env, timeout=tempo, cwd=pasta)
@@ -145,6 +147,12 @@ def rodar(args, tempo=60, pasta=None):
         return subprocess.CompletedProcess(args, 127, "", f"{args[0]} não está instalado")
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(args, 124, "", f"{args[0]} demorou demais para responder")
+
+
+def rodar_flatpak(args, tempo=60):
+    """Evita que `flatpak list` crie `$XDG_CACHE_HOME/flatpak` como efeito colateral."""
+    with tempfile.TemporaryDirectory() as tmp:
+        return rodar(args, tempo=tempo, env_extra={"XDG_CACHE_HOME": tmp})
 
 
 def rodar_vivo(args, ao_ler):
@@ -441,7 +449,7 @@ def listar_flatpak():
     if not shutil.which("flatpak"):
         return []
     return interpretar_flatpak(
-        rodar(["flatpak", "list", "--app", "--columns=application,name,size,installation"]).stdout)
+        rodar_flatpak(["flatpak", "list", "--app", "--columns=application,name,size,installation"]).stdout)
 
 
 def interpretar_snap(saida, base="/var/lib/snapd"):

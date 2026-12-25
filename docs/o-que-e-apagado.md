@@ -17,6 +17,7 @@ Entregar a limpeza do computador para um programa pede confiança. Esta página 
 | Lixeira de pendrives e HDs | A sua lixeira em cada disco conectado | |
 | Miniaturas | Imagens pequenas das pastas. Voltam quando você abre a pasta | ✓ |
 | Cache de aplicativos | Arquivos temporários. Alguns programas abrem mais devagar na primeira vez | |
+| Dados de apps removidos | Pastas deixadas por programas desinstalados. Sempre vão para a lixeira. Para Flatpak e Snap o vínculo é exato; nas demais pastas é uma heurística conservadora cruzada com os pacotes instalados e os programas do `PATH` | |
 | Pacotes baixados | Instaladores que o apt ou o dnf5 já usou. No Arch, só os de versões antigas | ✓ |
 | Pacotes que sobraram | Vieram com programas que você não tem mais. No Arch, quem tem ícone no menu fica | |
 | Versões antigas de Snap | Guardadas para voltar atrás | |

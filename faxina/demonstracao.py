@@ -31,6 +31,7 @@ ITENS = {
                 _item("foto tremida.jpg", "Estava em ~/Imagens", 6 * MB, "~/.local/share/Trash/files/foto tremida.jpg")],
     "miniaturas": [_item("large", "", 96 * MB, "~/.cache/thumbnails/large"), _item("normal", "", 31 * MB, "~/.cache/thumbnails/normal")],
     "cache": [_item("mesa_shader_cache", "", 210 * MB, "~/.cache/mesa_shader_cache"), _item("org.gimp.GIMP", "Cache do Flatpak", 84 * MB, "~/.var/app/org.gimp.GIMP/cache")],
+    "dados_orfaos": [_item("org.antigo.App", "Flatpak não está mais instalado (certeza alta). Vai para a lixeira.", 42 * MB, "~/.var/app/org.antigo.App")],
     "pacotes": [_item("firefox", "Versão 146.0", 96 * MB, "/var/cache/apt/archives/firefox_146.0_amd64.deb"),
                 _item("libreoffice-core", "Versão 25.8.3", 74 * MB, "/var/cache/apt/archives/libreoffice-core_25.8.3_amd64.deb")],
     "sobras": [_item("linux-image-6.8.0-79-generic", "Versão 6.8.0-79", 148 * MB, "")],
