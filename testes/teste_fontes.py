@@ -1569,12 +1569,13 @@ class Confirmacao(unittest.TestCase):
             with open(os.path.join(raiz, nome), encoding="utf-8") as arq:
                 return arq.read()
         for nome, chamada, guarda in (("tela_espaco.py", "self.apagar(itens, depois)", "self.janela.perguntar("), ("tela_instalar.py", "self.instalar(a, plano)", "self.cabeca("), ("tela_repetidos.py", "self.mandar(escolhidas)", "self.janela.perguntar("),
-                                      ("tela_triturador.py", "self.triturar(plano, quantos_)", "janela_de_revisao("), ("telas.py", "self.limpar(grupos, soma, antes_por_cat)", "janela_de_revisao("),
+                                      ("tela_triturador.py", "self.triturar(plano, quantos_)", "janela_de_revisao("), ("telas.py", "self.limpar(f, sum(i.tamanho for _, its in f for i in its), antes_por_cat)", "janela_de_revisao("),
                                       ("telas.py", "self.apagar_backup(b)", "self.janela.perguntar(")):
             s = ler(nome)
             self.assertEqual(s.count(chamada), 1, chamada)
             antes = s[:s.index(chamada)]
             self.assertIn(guarda, antes[antes.rindex("    def "):], chamada)
+        self.assertEqual(ler("telas.py").count("self.limpar("), 1)
         for nome in os.listdir(raiz):
             if nome.startswith("tela") and nome.endswith(".py"):
                 self.assertNotIn("para_lixeira(", ler(nome), nome)
@@ -2455,6 +2456,141 @@ class NovaVersao(ComPastaPropria):
         self.assertEqual(os.listdir(sobra), [])
 
 
+def _carregar_telas_com_stubs():
+    """Carrega faxina.telas com widgets falsos para testar janela_de_revisao sem display."""
+    import importlib
+    import types
+
+    class Widget:
+        def __init__(self, **kw):
+            self.props = dict(kw)
+            self.handlers = {}
+            self.children = []
+            self.suffixes = []
+            self.rows = []
+            self.label = kw.get("label", "")
+            self.active = bool(kw.get("active", False))
+            self.sensitive = bool(kw.get("sensitive", True))
+            self.inconsistent = False
+            self.closed = False
+            self.presented = False
+            self.on_set_active = None
+
+        def connect(self, sinal, fn, *args):
+            self.handlers.setdefault(sinal, []).append((fn, args))
+
+        def emit(self, sinal):
+            for fn, args in list(self.handlers.get(sinal, ())):
+                fn(self, *args)
+
+        def append(self, w):
+            self.children.append(w)
+
+        def add_prefix(self, _w):
+            pass
+
+        def add_suffix(self, w):
+            self.suffixes.append(w)
+
+        def add_row(self, w):
+            self.rows.append(w)
+
+        def set_activatable_widget(self, w):
+            self.activatable = w
+
+        def set_label(self, txt):
+            self.label = txt
+
+        def get_label(self):
+            return self.label
+
+        def set_active(self, ativo):
+            if self.on_set_active is not None:
+                self.on_set_active(ativo)
+            mudou = self.active != bool(ativo)
+            self.active = bool(ativo)
+            if mudou:
+                self.emit("toggled")
+
+        def get_active(self):
+            return self.active
+
+        def set_inconsistent(self, valor):
+            self.inconsistent = bool(valor)
+
+        def set_sensitive(self, valor):
+            self.sensitive = bool(valor)
+
+        def add_top_bar(self, _w):
+            pass
+
+        def add_bottom_bar(self, w):
+            self.bottom_bar = w
+
+        def set_content(self, w):
+            self.content = w
+
+        def set_child(self, w):
+            self.child = w
+
+        def set_focus(self, _w):
+            pass
+
+        def close(self):
+            self.closed = True
+
+        def present(self, _janela):
+            self.presented = True
+
+    gtk = types.SimpleNamespace(
+        Box=Widget,
+        Button=Widget,
+        CheckButton=Widget,
+        Image=Widget,
+        Align=types.SimpleNamespace(CENTER=0),
+        Justification=types.SimpleNamespace(CENTER=0),
+    )
+    adw = types.SimpleNamespace(
+        ActionRow=Widget,
+        Bin=Widget,
+        Dialog=Widget,
+        ExpanderRow=Widget,
+        HeaderBar=Widget,
+        ToolbarView=Widget,
+    )
+    base = types.ModuleType("faxina.base")
+    base.Adw = adw
+    base.Gio = types.SimpleNamespace()
+    base.GLib = types.SimpleNamespace()
+    base.Gtk = gtk
+    base.Pango = types.SimpleNamespace()
+    base.coluna = lambda _s=0, **kw: Widget(**kw)
+    base.em_segundo_plano = lambda *_a, **_kw: None
+    base.esc = lambda s: s
+    base.linhas = lambda _w: []
+    base.lista = lambda: Widget()
+    base.pagina = lambda w, _m=0: w
+    base.texto = lambda t="", *_c, **kw: Widget(label=t, **kw)
+    animacao = types.ModuleType("faxina.animacao")
+    animacao.Animacao = Widget
+    tela_instalar = types.ModuleType("faxina.tela_instalar")
+    tela_instalar.Instalar = Widget
+
+    stubs = {
+        "faxina.base": base,
+        "faxina.animacao": animacao,
+        "faxina.tela_instalar": tela_instalar,
+    }
+    antigo = sys.modules.pop("faxina.telas", None)
+    try:
+        with mock.patch.dict(sys.modules, stubs):
+            return importlib.import_module("faxina.telas")
+    finally:
+        sys.modules.pop("faxina.telas", None)
+        if antigo is not None:
+            sys.modules["faxina.telas"] = antigo
+
+
 class SelecaoRevisao(unittest.TestCase):
     def test_filtrar_escolhidos_parcial_atomico_e_ordem(self):
         cat_cache = next(c for c in limpeza.CATEGORIAS if c.id == "cache")
@@ -2467,6 +2603,171 @@ class SelecaoRevisao(unittest.TestCase):
                          [(cat_cache, [i2]), (cat_sobras, [i1, i3])])
         self.assertEqual(limpeza.filtrar_escolhidos(grupos, {"cache": set(), "sobras": set(), "miniaturas": set()}), [])
         self.assertEqual(limpeza.filtrar_escolhidos(grupos, {}), grupos)
+
+    def test_atomicas_cobre_comandos_em_bloco_e_recentes(self):
+        for tabela in (limpeza.COMANDOS_RAIZ, limpeza.COMANDOS_RAIZ_ARCH, limpeza.COMANDOS_RAIZ_FEDORA):
+            for chave in tabela:
+                if chave != "snaps":
+                    self.assertIn(chave, limpeza.ATOMICAS, chave)
+        self.assertIn("recentes", limpeza.ATOMICAS)
+        self.assertIn("falhas", limpeza.ATOMICAS)
+
+    def test_filtrar_escolhidos_rejeita_indices_invalidos(self):
+        cat_sobras = next(c for c in limpeza.CATEGORIAS if c.id == "sobras")
+        cat_cache = next(c for c in limpeza.CATEGORIAS if c.id == "cache")
+        i1, i2 = limpeza.Item("a", "", 10), limpeza.Item("b", "", 20)
+        grupos = [(cat_sobras, [i1, i2]), (cat_cache, [i1, i2])]
+
+        for invalido in ({-1}, {2}, {99}, {True}, {False}, {"0"}, {None}):
+            with self.subTest(invalido=invalido):
+                self.assertEqual(limpeza.filtrar_escolhidos(grupos, {"sobras": invalido, "cache": invalido}), [])
+        self.assertEqual(limpeza.filtrar_escolhidos(grupos, {"sobras": [True, 1], "cache": [False, 1]}),
+                         [(cat_sobras, [i1, i2]), (cat_cache, [i2])])
+
+    def test_janela_revisao_excedentes_inconsistent_e_totais(self):
+        telas = _carregar_telas_com_stubs()
+        itens = [(f"item {i}", "", "1 MB") for i in range(205)]
+        tamanhos = [[1_000_000] * 205]
+        recebidos = []
+        dialogo = telas.janela_de_revisao(
+            object(), "Resumo", [("icone", "Cache", "205 itens", "205 MB", itens)],
+            "Aviso", "Apagar 205 MB", lambda: recebidos.append("fallback"),
+            selecionavel=True, tamanhos=tamanhos, ao_confirmar=recebidos.append,
+        )
+        resumo_lbl = dialogo.child.content.children[0]
+        grupo_row = dialogo.child.content.children[1].children[0]
+        caixa_g = grupo_row.suffixes[1]
+        apagar_btn = dialogo.child.bottom_bar.children[1].children[1]
+        self.assertEqual(len(grupo_row.rows), telas.MOSTRAR + 1)
+        linha_extra = grupo_row.rows[-1]
+        self.assertEqual(linha_extra.props["title"], "E mais 5 menores")
+        caixa_extra = linha_extra.suffixes[0]
+
+        for row in grupo_row.rows[:telas.MOSTRAR]:
+            row.suffixes[1].set_active(False)
+        self.assertTrue(caixa_extra.get_active())
+        self.assertTrue(caixa_g.get_active())
+        self.assertTrue(caixa_g.inconsistent)
+        self.assertEqual(apagar_btn.get_label(), "Apagar 5 MB")
+
+        apagar_btn.emit("clicked")
+        self.assertEqual(recebidos, [{0: {200, 201, 202, 203, 204}}])
+
+        caixa_extra.set_active(False)
+        self.assertFalse(caixa_g.get_active())
+        self.assertFalse(caixa_g.inconsistent)
+        self.assertFalse(apagar_btn.sensitive)
+        self.assertEqual(apagar_btn.get_label(), "Nada selecionado")
+        self.assertEqual(resumo_lbl.get_label(), "Nenhum item selecionado.")
+
+        caixa_g.set_active(True)
+        self.assertTrue(caixa_extra.get_active())
+        self.assertFalse(caixa_g.inconsistent)
+        self.assertTrue(all(row.suffixes[1].get_active() for row in grupo_row.rows[:telas.MOSTRAR]))
+        self.assertEqual(apagar_btn.get_label(), "Apagar 205 MB")
+
+        caixa_g.set_active(False)
+        self.assertFalse(caixa_extra.get_active())
+        self.assertFalse(any(row.suffixes[1].get_active() for row in grupo_row.rows[:telas.MOSTRAR]))
+
+    def test_janela_revisao_tamanhos_curto_vazio_zero_bytes_e_sem_ao_confirmar(self):
+        telas = _carregar_telas_com_stubs()
+        fazer_chamado = []
+        d_curto = telas.janela_de_revisao(
+            object(), "Resumo", [("icone", "Cache", "3 itens", "10 MB", [("a", "", ""), ("b", "", ""), ("c", "", "")])],
+            "Aviso", "Apagar", lambda: fazer_chamado.append("fazer"),
+            selecionavel=True, tamanhos=[[10_000_000]], ao_confirmar=None,
+        )
+        apagar_curto = d_curto.child.bottom_bar.children[1].children[1]
+        self.assertEqual(apagar_curto.get_label(), "Apagar 10 MB")
+        apagar_curto.emit("clicked")
+        self.assertEqual(fazer_chamado, [])
+        self.assertTrue(d_curto.closed)
+
+        d_vazio = telas.janela_de_revisao(
+            object(), "Resumo", [("icone", "Cache", "0 itens", "0 MB", [])],
+            "Aviso", "Apagar", lambda: fazer_chamado.append("fazer"),
+            selecionavel=True, tamanhos=[[]], ao_confirmar=lambda _s: None,
+        )
+        grupo_vazio = d_vazio.child.content.children[1].children[0]
+        apagar_vazio = d_vazio.child.bottom_bar.children[1].children[1]
+        self.assertFalse(grupo_vazio.suffixes[1].get_active())
+        self.assertFalse(apagar_vazio.sensitive)
+        self.assertEqual(apagar_vazio.get_label(), "Nada selecionado")
+
+        d_zero = telas.janela_de_revisao(
+            object(), "Libera 0 MB. Abra cada categoria para ajustar os itens.",
+            [("icone", "Recentes", "1 item", "0 MB", [("Lista", "", "")])],
+            "Aviso", "Apagar 0 MB", lambda: None,
+            selecionavel=True, tamanhos=[[0]], ao_confirmar=lambda _s: None, atomicos={0},
+        )
+        resumo_zero = d_zero.child.content.children[0]
+        apagar_zero = d_zero.child.bottom_bar.children[1].children[1]
+        self.assertEqual(apagar_zero.get_label(), "Apagar selecionados")
+        self.assertNotIn("0 MB", resumo_zero.get_label())
+
+    def test_janela_revisao_libera_trava_atualizando_apos_excecao(self):
+        telas = _carregar_telas_com_stubs()
+        recebidos = []
+        dialogo = telas.janela_de_revisao(
+            object(), "Resumo", [("icone", "Cache", "2 itens", "2 MB", [("a", "", "1 MB"), ("b", "", "1 MB")])],
+            "Aviso", "Apagar 2 MB", lambda: None,
+            selecionavel=True, tamanhos=[[1_000_000, 1_000_000]], ao_confirmar=recebidos.append,
+        )
+        grupo_row = dialogo.child.content.children[1].children[0]
+        caixa_g = grupo_row.suffixes[1]
+        cb0, cb1 = grupo_row.rows[0].suffixes[1], grupo_row.rows[1].suffixes[1]
+        apagar_btn = dialogo.child.bottom_bar.children[1].children[1]
+
+        def falhar_uma_vez(_ativo):
+            cb0.on_set_active = None
+            raise RuntimeError("falha simulada")
+
+        cb0.on_set_active = falhar_uma_vez
+        with self.assertRaises(RuntimeError):
+            caixa_g.set_active(False)
+
+        cb1.set_active(False)
+        self.assertEqual(apagar_btn.get_label(), "Nada selecionado")
+        cb1.set_active(True)
+        self.assertEqual(apagar_btn.get_label(), "Apagar 1 MB")
+        apagar_btn.emit("clicked")
+        self.assertEqual(recebidos, [{0: {1}}])
+
+    def test_limpeza_revisar_vazio_e_chaves_invalidas(self):
+        telas = _carregar_telas_com_stubs()
+        avisos = []
+        limpos = []
+        tela = object.__new__(telas.Limpeza)
+        tela.janela = mock.Mock(esperar=lambda _v: None, avisar=avisos.append, mostrar_erro=lambda *_a: None)
+        tela.limpar = lambda g, s, a: limpos.append((g, s, a))
+
+        cat_cache = next(c for c in limpeza.CATEGORIAS if c.id == "cache")
+        ret = tela.revisar([(cat_cache, [])], None)
+        self.assertIsNone(ret)
+        self.assertEqual(avisos, ["Nada para apagar."])
+
+        i1, i2 = limpeza.Item("a", "", 0), limpeza.Item("b", "", 0)
+        capturado = {}
+        real_janela = telas.janela_de_revisao
+
+        def espiar(*args, **kwargs):
+            capturado["ao_confirmar"] = kwargs.get("ao_confirmar")
+            return real_janela(*args, **kwargs)
+
+        with mock.patch.object(telas, "janela_de_revisao", side_effect=espiar):
+            dialogo = tela.revisar([(cat_cache, [i1, i2])], None)
+        self.assertEqual(dialogo.child.bottom_bar.children[1].children[1].get_label(), "Apagar selecionados")
+        self.assertNotIn("0 MB", dialogo.child.content.children[0].get_label())
+
+        capturado["ao_confirmar"]({True: set(), -1: set(), 5: set(), "0": set()})
+        self.assertEqual(len(limpos), 1)
+        self.assertEqual(limpos[0][0], [(cat_cache, [i1, i2])])
+
+        limpos.clear()
+        dialogo.child.bottom_bar.children[1].children[1].emit("clicked")
+        self.assertEqual(len(limpos), 1)
+        self.assertEqual(limpos[0][0], [(cat_cache, [i1, i2])])
 
 
 if __name__ == "__main__":

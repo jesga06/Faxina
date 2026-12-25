@@ -79,14 +79,15 @@ COMANDOS_RAIZ_FEDORA = {
 
 
 RAIZ = {c.id for c in CATEGORIAS if c.raiz}
-# Categorias que o gerenciador do sistema limpa em bloco único (sem desmarcar itens individuais).
-ATOMICAS = {"sobras", "pacotes", "registros"}
+# Categorias limpas em bloco único (sem desmarcar itens individuais).
+ATOMICAS = {"falhas", "pacotes", "recentes", "registros", "sobras"}
 
 
 def filtrar_escolhidos(grupos, selecao):
     """Filtra [(categoria, itens)] conforme {categoria.id: índices marcados}.
 
-    Categorias em ATOMICAS são mantidas inteiras (se ao menos um item estiver marcado) ou removidas por completo.
+    Categorias em ATOMICAS são mantidas inteiras (se ao menos um índice válido estiver marcado)
+    ou removidas por completo.
     """
     filtrados = []
     for cat, lista_itens in grupos:
@@ -94,7 +95,7 @@ def filtrar_escolhidos(grupos, selecao):
             if lista_itens:
                 filtrados.append((cat, list(lista_itens)))
             continue
-        marcados = set(selecao[cat.id])
+        marcados = {idx for idx in selecao[cat.id] if isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < len(lista_itens)}
         if cat.id in ATOMICAS:
             if marcados and lista_itens:
                 filtrados.append((cat, list(lista_itens)))
