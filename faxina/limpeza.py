@@ -7,6 +7,7 @@ import platform
 import re
 import shlex
 import shutil
+import subprocess
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -38,6 +39,10 @@ CATEGORIAS = [
     Categoria("pacotes", "ph-package-symbolic", "Pacotes baixados", "Instaladores que o sistema já usou", True, True, "Sistema"),
     Categoria("sobras", "ph-puzzle-piece-symbolic", "Pacotes que sobraram",
               "Vieram junto com programas que não usam mais eles", False, True, "Sistema"),
+    Categoria("configs_deb", "ph-package-symbolic", "Configurações de pacotes removidos",
+              "Restos de programas .deb que já foram desinstalados", False, True, "Sistema"),
+    Categoria("flatpak_sobras", "ph-puzzle-piece-symbolic", "Runtimes Flatpak sem uso",
+              "Bibliotecas antigas que nenhum aplicativo instalado usa mais", False, False, "Sistema"),
     Categoria("snaps", "ph-clock-counter-clockwise-symbolic", "Versões antigas de Snap",
               "Guardadas para voltar atrás depois de uma atualização", False, True, "Sistema"),
     Categoria("falhas", "ph-bug-symbolic", "Relatórios de falha", "Só servem para enviar aos desenvolvedores", False, True, "Sistema"),
@@ -58,14 +63,17 @@ NAO_VOLTAM = ("rclone", "ms-playwright")
 # Em uso pela sessão, com categoria própria, ou índice de busca de arquivos, que leva horas para ser refeito.
 CACHE_MANTIDO = ("thumbnails", "tracker", "localsearch", "keyring", "ibus", "gvfs", "dconf")
 
-# Textos fixos. Só as versões de Snap entram como argumentos, já conferidas, e nunca dentro do texto.
+# Textos fixos. Argumentos validados (revisões de Snap e pacotes .deb) entram sempre fora do texto.
 COMANDOS_RAIZ = {
     "sobras": "/usr/bin/apt-get -o DPkg::Lock::Timeout=30 autoremove -y || r=1",
-    "snaps": 'while [ $# -ge 2 ]; do /usr/bin/snap remove "$1" --revision="$2" || r=1; shift 2; done',
+    "snaps": 'while [ $# -ge 2 ] && [ "$1" != "--" ]; do /usr/bin/snap remove "$1" --revision="$2" || r=1; shift 2; done; [ "${1:-}" = "--" ] && shift',
+    "configs_deb": '[ $# -eq 0 ] || /usr/bin/dpkg --purge -- "$@" || r=1',
     "pacotes": "/usr/bin/apt-get -o DPkg::Lock::Timeout=30 clean || r=1",
     "falhas": "/usr/bin/find /var/crash -xdev -mindepth 1 -maxdepth 1 -type f -delete || r=1",
     "registros": "/usr/bin/journalctl --vacuum-time=7d || r=1",
 }
+NOME_DEB = re.compile(r"^[a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?$")
+REF_FLATPAK = re.compile(r"^[A-Za-z0-9._-]+$")
 COMANDOS_RAIZ_ARCH = {
     "sobras": arch.TIRAR_SOBRAS,
     "pacotes": "/usr/bin/pacman -Sc --noconfirm || r=1",
@@ -255,6 +263,82 @@ def interpretar_snaps(saida):
         if len(c) >= 6 and "disabled" in c[-1].split(",") and re.fullmatch(r"[a-z0-9][a-z0-9_-]*", c[0]) \
                 and re.fullmatch(r"x?\d+", c[2]):
             achados.append((c[0], c[1], c[2]))
+    return achados
+
+
+def disponivel(cat_id):
+    """Indica se a categoria se aplica ao sistema e ferramentas presentes."""
+    if cat_id == "configs_deb":
+        return fontes.base_debian() and not fontes.base_arch()
+    if cat_id == "snaps":
+        return bool(shutil.which("snap"))
+    if cat_id == "flatpak_sobras":
+        return bool(shutil.which("flatpak"))
+    return True
+
+
+def configs_deb(levantar=False):
+    """{pacote: versão} em estado `rc` (removido com arquivos de configuração)."""
+    if not (fontes.base_debian() and not fontes.base_arch()):
+        return {}
+    if not shutil.which("dpkg-query"):
+        return {}
+    r = rodar(["dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${binary:Package}\t${Version}\n"])
+    if r.returncode != 0:
+        if levantar:
+            raise Falha("Não deu para conferir as configurações residuais. " + resumo_erro(r))
+        return {}
+    achados = {}
+    for linha in r.stdout.splitlines():
+        partes = linha.split("\t")
+        if len(partes) >= 3 and partes[0].startswith("rc") and NOME_DEB.fullmatch(partes[1]):
+            achados[partes[1]] = partes[2]
+    return achados
+
+
+def _rodar_recusando(args, tempo=30):
+    """Executa uma simulação interativa respondendo sempre 'n'."""
+    env = dict(os.environ, LC_ALL="C.UTF-8")
+    try:
+        return subprocess.run(args, input="n\n", capture_output=True, text=True, errors="replace", env=env, timeout=tempo, check=False)
+    except (FileNotFoundError, PermissionError, subprocess.TimeoutExpired):
+        return subprocess.CompletedProcess(args, 127, "", "")
+
+
+def interpretar_flatpak_nao_usados(saida):
+    """Lê [(id, branch)] da listagem de `flatpak uninstall --unused`, ignorando fixados."""
+    achados = []
+    for linha in saida.splitlines():
+        if "are pinned" in linha:
+            break
+        m = re.match(r"^\s*\d+\.\s+(\S+)\s+(\S+)\s+r(?:\s|$)", linha)
+        if m and REF_FLATPAK.fullmatch(m[1]) and REF_FLATPAK.fullmatch(m[2]):
+            achados.append((m[1], m[2]))
+    return list(dict.fromkeys(achados))
+
+
+def flatpak_sobras():
+    """Lista [(id, branch, nome, bytes, escopo)] de runtimes Flatpak sem uso."""
+    if not shutil.which("flatpak"):
+        return []
+    tamanhos = {}
+    r_lista = rodar(["flatpak", "list", "--runtime", "--columns=ref,name,size,installation"])
+    if r_lista.returncode == 0:
+        for linha in r_lista.stdout.splitlines():
+            p = linha.split("\t")
+            if len(p) >= 4 and "/" in p[0]:
+                ref_partes = p[0].split("/")
+                ident, branch = ref_partes[0], ref_partes[-1]
+                esc_ = "user" if p[3].strip() == "user" else "system"
+                tamanhos[(ident, branch, esc_)] = (p[1] or ident, fontes.tamanho_em_bytes(p[2]))
+    achados = []
+    for esc_ in ("user", "system"):
+        r = _rodar_recusando(["flatpak", "uninstall", "--unused", f"--{esc_}"])
+        if r.returncode != 0 and "Nothing unused" not in (r.stdout + r.stderr):
+            continue
+        for ident, branch in interpretar_flatpak_nao_usados(r.stdout):
+            nome, tam = tamanhos.get((ident, branch, esc_), (ident, 0))
+            achados.append((ident, branch, nome, tam, esc_))
     return achados
 
 
@@ -469,6 +553,12 @@ def itens(cat):
     achados = []
     if cat == "sobras":
         achados = [Item(n, f"Versão {v}", t) for n, (v, t) in sobras().items()]
+    elif cat == "configs_deb":
+        achados = [Item(n, f"Versão {v}", 0, onde="/var/lib/dpkg/info") for n, v in configs_deb().items()]
+    elif cat == "flatpak_sobras":
+        for ident, branch, nome, tam, esc_ in flatpak_sobras():
+            detalhe = f"Ramo {branch} ({'usuário' if esc_ == 'user' else 'sistema'})"
+            achados.append(Item(nome, detalhe, tam, onde=ident, dados=(esc_, ident, branch)))
     elif cat == "snaps":
         for nome, versao, rev in snaps_antigos():
             c = f"/var/lib/snapd/snaps/{nome}_{rev}.snap"
@@ -566,12 +656,21 @@ def medir():
     return {c.id: sum(i.tamanho for i in itens(c.id)) for c in CATEGORIAS}
 
 
-def comando_raiz(ids, snaps=()):
+def comando_raiz(ids, snaps=(), configs=()):
     """Junta o que precisa de senha em um pedido só."""
     fedora = fontes.base_fedora() and not fontes.base_debian()
     tabela = {**COMANDOS_RAIZ, **(COMANDOS_RAIZ_ARCH if fontes.base_arch() else COMANDOS_RAIZ_FEDORA if fedora else {})}
-    partes = [tabela[i] for i in COMANDOS_RAIZ if i in ids]
-    argumentos = [x for par in snaps for x in par] if "snaps" in ids else []
+    if fedora or fontes.base_arch():
+        tabela.pop("configs_deb", None)
+    partes = [tabela[i] for i in COMANDOS_RAIZ if i in ids and i in tabela]
+    argumentos = []
+    if "snaps" in ids:
+        argumentos += [x for par in snaps for x in par]
+    if "configs_deb" in ids and "configs_deb" in tabela:
+        validos = [p for p in configs if NOME_DEB.fullmatch(p)]
+        if "snaps" in ids:
+            argumentos.append("--")
+        argumentos += validos
     preparo = "trap '' PIPE; r=0; " if fedora or fontes.base_arch() else "trap '' PIPE; export DEBIAN_FRONTEND=noninteractive; r=0; "
     return ["pkexec", "/bin/sh", "-c", preparo + "; ".join(partes) + "; exit $r", "faxina", *argumentos] if partes else []
 
@@ -581,9 +680,15 @@ def limpar(escolhidos):
     pastas = [*sempre_protegidas(), *config.protegidas()]
     if "sobras" in escolhidos and set(sobras(levantar=True)) - {i.nome for i in escolhidos["sobras"]}:
         raise Falha("A lista de pacotes mudou desde a revisão. Tente de novo.")
+    nomes_configs = [i.nome for i in escolhidos.get("configs_deb", [])]
+    if "configs_deb" in escolhidos:
+        if not nomes_configs or any(not NOME_DEB.fullmatch(n) for n in nomes_configs):
+            raise Falha("A lista de configurações residuais é inválida. Tente de novo.")
+        if set(configs_deb(levantar=True)) - set(nomes_configs):
+            raise Falha("A lista de configurações residuais mudou desde a revisão. Tente de novo.")
     # A senha vem primeiro: se for cancelada, nada é apagado.
     falha = ""
-    comando = comando_raiz(set(escolhidos), [i.dados for i in escolhidos.get("snaps", [])])
+    comando = comando_raiz(set(escolhidos), [i.dados for i in escolhidos.get("snaps", [])], nomes_configs)
     if comando:
         r = rodar(comando, tempo=None)
         if r.returncode == 126:
@@ -593,6 +698,16 @@ def limpar(escolhidos):
     restaram = 0
     for cat in CATEGORIAS:
         if not cat.raiz:
+            if cat.id == "flatpak_sobras":
+                escopos = {i.dados[0] for i in escolhidos.get(cat.id, []) if i.dados and i.dados[0] in ("user", "system")}
+                for esc_ in sorted(escopos):
+                    r = rodar(["flatpak", "uninstall", "--unused", "-y", "--noninteractive", f"--{esc_}"], tempo=None)
+                    if esc_ == "system" and r.returncode == 126:
+                        raise Cancelado()
+                    if r.returncode != 0:
+                        falha = falha or resumo_erro(r)
+                        restaram += sum(1 for i in escolhidos.get(cat.id, []) if i.dados and i.dados[0] == esc_)
+                continue
             # Só o que a pessoa viu: o que chegou depois à lixeira fica.
             for item in escolhidos.get(cat.id, []):
                 if item.dados[:1] == ("editar",):

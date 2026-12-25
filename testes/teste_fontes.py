@@ -2455,5 +2455,53 @@ class NovaVersao(ComPastaPropria):
         self.assertEqual(os.listdir(sobra), [])
 
 
+class PacotesOrfaos(unittest.TestCase):
+    def test_configs_deb_rc_e_validacao(self):
+        saida = "rc \tvlc:amd64\t3.0.21\nii \tcoreutils\t9.4\nrc \t../ruim\t1.0\nrc \tlibfoo\t1.2-3\n"
+        with mock.patch.object(f, "base_debian", return_value=True), \
+                mock.patch.object(f, "base_arch", return_value=False), \
+                mock.patch.object(limpeza.shutil, "which", return_value="/usr/bin/dpkg-query"), \
+                mock.patch.object(limpeza, "rodar", return_value=resposta(0, saida)):
+            self.assertEqual(limpeza.configs_deb(), {"vlc:amd64": "3.0.21", "libfoo": "1.2-3"})
+        with mock.patch.object(f, "base_debian", return_value=False), mock.patch.object(f, "base_arch", return_value=False):
+            self.assertEqual(limpeza.configs_deb(), {})
+            self.assertFalse(limpeza.disponivel("configs_deb"))
+
+    def test_comandos_raiz_separam_snaps_e_configs_deb(self):
+        with mock.patch.object(f, "base_fedora", return_value=False), \
+                mock.patch.object(f, "base_debian", return_value=True), \
+                mock.patch.object(f, "base_arch", return_value=False):
+            c_deb = limpeza.comando_raiz({"configs_deb"}, configs=["vlc:amd64", "; rm -rf /"])
+            self.assertEqual(c_deb[-1], "vlc:amd64")
+            self.assertNotIn("; rm -rf /", c_deb)
+            self.assertEqual(subprocess.run(["sh", "-n", "-c", c_deb[3]], check=False).returncode, 0)
+            c_ambos = limpeza.comando_raiz({"snaps", "configs_deb"}, snaps=[("core22", "9")], configs=["libfoo"])
+            self.assertEqual(c_ambos[-4:], ["core22", "9", "--", "libfoo"])
+            self.assertEqual(subprocess.run(["sh", "-n", "-c", c_ambos[3]], check=False).returncode, 0)
+            with mock.patch.object(limpeza, "configs_deb", return_value={"libfoo": "1", "novo": "2"}), \
+                    mock.patch.object(limpeza, "rodar") as rodar:
+                self.assertRaisesRegex(f.Falha, "mudou", limpeza.limpar, {"configs_deb": [limpeza.Item("libfoo", "", 0)]})
+                rodar.assert_not_called()
+
+    def test_flatpak_nao_usados_ignora_fixados(self):
+        saida = (
+            " 1.  org.gnome.Platform  46  r\n"
+            " 2.  org.freedesktop.Platform.GL.default  23.08  r\n"
+            "\n"
+            "These runtimes in installation 'system' are pinned and won't be removed; see flatpak-pin(1):\n"
+            " 3.  org.freedesktop.Platform.ffmpeg-full  24.08  r\n"
+        )
+        self.assertEqual(
+            limpeza.interpretar_flatpak_nao_usados(saida),
+            [("org.gnome.Platform", "46"), ("org.freedesktop.Platform.GL.default", "23.08")],
+        )
+        lista = "org.gnome.Platform/x86_64/46\tGNOME 46\t800.0 MB\tsystem\n"
+        with mock.patch.object(limpeza.shutil, "which", return_value="/usr/bin/flatpak"), \
+                mock.patch.object(limpeza, "rodar", return_value=resposta(0, lista)), \
+                mock.patch.object(limpeza, "_rodar_recusando", side_effect=[resposta(0, "Nothing unused to uninstall\n"), resposta(0, saida)]):
+            achados = limpeza.flatpak_sobras()
+        self.assertEqual(achados[0], ("org.gnome.Platform", "46", "GNOME 46", 800_000_000, "system"))
+
+
 if __name__ == "__main__":
     unittest.main()
