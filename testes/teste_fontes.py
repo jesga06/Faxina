@@ -2455,5 +2455,59 @@ class NovaVersao(ComPastaPropria):
         self.assertEqual(os.listdir(sobra), [])
 
 
+class DadosOrfaos(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.t = os.path.realpath(t.name)
+        env = mock.patch.dict(os.environ, HOME=self.t, XDG_CACHE_HOME=self.t + "/.cache", XDG_CONFIG_HOME=self.t + "/.config",
+                              XDG_DATA_HOME=self.t + "/.local/share", PATH=self.t + "/bin")
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_flatpak_snap_exato_e_heuristica_conservadora(self):
+        velho = time.time() - 30 * 86400
+        recente = time.time() - 86400
+        for rel, ts in (
+            (".var/app/org.removido.App", velho),
+            (".var/app/org.ativo.App", velho),
+            ("snap/removido", velho),
+            (".config/meucli", velho),
+            (".config/recenteapp", recente),
+            (".config/appsumido", velho),
+        ):
+            p = os.path.join(self.t, rel)
+            os.makedirs(p)
+            gravar(os.path.join(p, "a"), "x")
+            os.utime(p, (ts, ts))
+        gravar(os.path.join(self.t, "bin", "meucli"), "#!/bin/sh\n")
+
+        with mock.patch.object(sobras, "_flatpaks_instalados", return_value=({"org.ativo.App"}, {"org.ativo.App"})), \
+                mock.patch.object(sobras, "_snaps_instalados", return_value=set()), \
+                mock.patch.object(sobras, "_pacotes_sistema", return_value={"coreutils"}), \
+                mock.patch.object(sobras.fontes, "listar_tudo", return_value=([], [])):
+            achados = sobras.orfaos(dias_minimos=7)
+        por_nome = {os.path.basename(o.caminho): o for o in achados}
+        self.assertEqual(set(por_nome), {"org.removido.App", "removido", "appsumido"})
+        self.assertEqual(por_nome["org.removido.App"].confianca, "exata")
+        self.assertEqual(por_nome["appsumido"].confianca, "heuristica")
+
+    def test_fail_closed_e_roteamento_lixeira(self):
+        p = os.path.join(self.t, ".config", "appsumido")
+        os.makedirs(p)
+        os.utime(p, (time.time() - 30 * 86400, time.time() - 30 * 86400))
+        with mock.patch.object(sobras, "_flatpaks_instalados", return_value=None), \
+                mock.patch.object(sobras, "_snaps_instalados", return_value=None), \
+                mock.patch.object(sobras, "_pacotes_sistema", return_value=None):
+            self.assertEqual(sobras.orfaos(), [])
+
+        item = limpeza.Item("appsumido", "", 10, [p])
+        with mock.patch.object(limpeza, "apagar") as apagar, \
+                mock.patch.object(limpeza, "rodar", return_value=resposta(0)) as rodar:
+            limpeza.limpar({"dados_orfaos": [item]})
+            apagar.assert_not_called()
+            rodar.assert_called_once_with(["gio", "trash", "--", p], tempo=600)
+
+
 if __name__ == "__main__":
     unittest.main()

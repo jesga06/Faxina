@@ -35,6 +35,8 @@ CATEGORIAS = [
     Categoria("miniaturas", "ph-image-symbolic", "Miniaturas", "Recriadas ao abrir as pastas de novo", True, False, "Arquivos"),
     Categoria("cache", "ph-stack-symbolic", "Cache de aplicativos",
               "Inclui os Flatpaks. Alguns apps podem abrir mais devagar na primeira vez", False, False, "Arquivos"),
+    Categoria("dados_orfaos", "ph-folder-symbolic", "Dados de apps removidos",
+              "Pastas que ficaram para trás após desinstalar programas. Vão para a lixeira", False, False, "Arquivos"),
     Categoria("pacotes", "ph-package-symbolic", "Pacotes baixados", "Instaladores que o sistema já usou", True, True, "Sistema"),
     Categoria("sobras", "ph-puzzle-piece-symbolic", "Pacotes que sobraram",
               "Vieram junto com programas que não usam mais eles", False, True, "Sistema"),
@@ -469,6 +471,12 @@ def itens(cat):
     achados = []
     if cat == "sobras":
         achados = [Item(n, f"Versão {v}", t) for n, (v, t) in sobras().items()]
+    elif cat == "dados_orfaos":
+        from . import sobras as mod_sobras
+        achados = [
+            Item(os.path.basename(o.caminho), o.detalhe, o.tamanho, [o.caminho], curto(o.caminho))
+            for o in mod_sobras.orfaos()
+        ]
     elif cat == "snaps":
         for nome, versao, rev in snaps_antigos():
             c = f"/var/lib/snapd/snaps/{nome}_{rev}.snap"
@@ -597,6 +605,17 @@ def limpar(escolhidos):
             for item in escolhidos.get(cat.id, []):
                 if item.dados[:1] == ("editar",):
                     restaram += e_protegido(item.caminhos[0], pastas) or not editar(item.dados[1], item.caminhos[0])
+                    continue
+                if cat.id == "dados_orfaos":
+                    falhou_item = False
+                    for c in item.caminhos:
+                        if e_protegido(c, pastas):
+                            falhou_item = True
+                            continue
+                        rodar(["gio", "trash", "--", c], tempo=600)
+                        if os.path.lexists(c):
+                            falhou_item = True
+                    restaram += int(falhou_item)
                     continue
                 saiu = (not e_protegido(c, pastas) and apagar(c) for c in item.caminhos)
                 # Na lixeira, a anotação de onde o arquivo estava só sai se ele saiu.
