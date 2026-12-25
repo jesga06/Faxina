@@ -150,14 +150,26 @@ def alvos(cat):
                 pass
         return achados
     if cat == "cache":
-        return [c for c in dentro(pasta_cache()) if mantivel(c)]
+        from . import jogos
+        achados = []
+        for c in dentro(pasta_cache()):
+            if not mantivel(c):
+                continue
+            nome = os.path.basename(c)
+            if nome in jogos.SHADERS_ANINHADOS and os.path.isdir(c) and not os.path.islink(c):
+                for filho in dentro(c):
+                    if not jogos.e_cache_jogo(filho) and not os.path.ismount(filho):
+                        achados.append(filho)
+            else:
+                achados.append(c)
+        return achados
     raise ValueError(cat)
 
 
 def mantivel(caminho):
     from . import jogos
     nome = os.path.basename(caminho)
-    return not nome.startswith(CACHE_MANTIDO) and nome not in (*jogos.TOPO_SHADERS, "heronite", "lutris") and not os.path.ismount(caminho)
+    return not nome.startswith(CACHE_MANTIDO) and not jogos.e_cache_jogo(caminho) and not os.path.ismount(caminho)
 
 
 def disponivel(cat_id):
@@ -514,7 +526,7 @@ def itens(cat):
                    for c, nome in HISTORICOS if os.path.isfile(casa(c)) and os.path.getsize(casa(c))]
     else:
         for c in alvos(cat):
-            nome, detalhe = os.path.basename(c), ""
+            nome, detalhe = os.path.relpath(c, pasta_cache()) if cat == "cache" else os.path.basename(c), ""
             if cat == "pacotes":
                 if partes := arch.partes_do_arquivo(c):
                     nome, detalhe = partes[0], f"Versão {partes[1]}"
@@ -617,14 +629,17 @@ def limpar(escolhidos):
                 if item.dados[:1] == ("editar",):
                     restaram += e_protegido(item.caminhos[0], pastas) or not editar(item.dados[1], item.caminhos[0])
                     continue
+                if item.dados[:1] == ("processos",) and rodando(item.dados[1]):
+                    restaram += 1
+                    continue
                 if cat.id == "jogos_dados":
                     falhou_item = False
                     for c in item.caminhos:
-                        if e_protegido(c, pastas):
+                        if os.path.islink(c) or os.path.ismount(c) or tem_montagem(c) or e_protegido(c, pastas):
                             falhou_item = True
                             continue
-                        rodar(["gio", "trash", "--", c], tempo=600)
-                        if os.path.lexists(c):
+                        r = rodar(["gio", "trash", "--", c], tempo=600)
+                        if r.returncode != 0 or os.path.lexists(c):
                             falhou_item = True
                     restaram += int(falhou_item)
                     continue
