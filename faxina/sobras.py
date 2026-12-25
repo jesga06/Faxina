@@ -142,6 +142,9 @@ EXTRAS_ORFAOS = {
 }
 
 
+SNAPS_IGNORADOS = {"bin", "common"}
+
+
 @dataclass
 class Orfao:
     caminho: str
@@ -151,15 +154,37 @@ class Orfao:
     detalhe: str
 
 
+def _pasta_config():
+    return os.environ.get("XDG_CONFIG_HOME") or casa(".config")
+
+
+def _pasta_state():
+    return os.environ.get("XDG_STATE_HOME") or casa(".local", "state")
+
+
+def _nomes_conhecidas():
+    achados = set()
+    ignorar = {"config", "cache", "local", "share", "state"}
+    for entradas in CONHECIDAS.values():
+        for rel, _ in entradas:
+            for parte in rel.split("/"):
+                limpa = parte.lstrip(".").casefold()
+                if limpa and limpa not in ignorar:
+                    achados.add(limpa)
+    return achados
+
+
 def _executaveis_path():
     nomes_bin = set()
     dirs = os.environ.get("PATH", "").split(os.pathsep) + [casa(".local", "bin"), casa("bin")]
     for d in dirs:
-        if not d or not os.path.isdir(d):
+        if not d or not os.path.isabs(d) or not os.path.isdir(d):
             continue
         try:
             for nome in os.listdir(d):
-                nomes_bin.add(nome.casefold())
+                p = os.path.join(d, nome)
+                if not os.path.isdir(p) and os.access(p, os.X_OK):
+                    nomes_bin.add(nome.casefold())
         except OSError:
             continue
     return nomes_bin
@@ -169,14 +194,16 @@ def _pacotes_sistema():
     """Conjunto de nomes de pacotes instalados (lowercase), ou None em caso de erro (fail closed)."""
     if fontes.base_arch():
         try:
-            return {n.casefold() for n in arch.instalados()}
+            nomes_pac = {n.casefold() for n in arch.instalados()}
         except Exception:  # noqa: BLE001
             return None
+        return nomes_pac or None
     if fontes.base_fedora() and not fontes.base_debian():
         r = rodar(["rpm", "-qa", "--qf", "%{NAME}\n"])
         if r.returncode != 0:
             return None
-        return {linha.strip().casefold() for linha in r.stdout.splitlines() if linha.strip()}
+        nomes_pac = {linha.strip().casefold() for linha in r.stdout.splitlines() if linha.strip()}
+        return nomes_pac or None
     if fontes.base_debian():
         r = rodar(["dpkg-query", "-W", "-f=${binary:Package}\n"])
         if r.returncode != 0:
@@ -187,16 +214,22 @@ def _pacotes_sistema():
             if p:
                 nomes_pac.add(p)
                 nomes_pac.add(p.split(":", 1)[0])
-        return nomes_pac
+        return nomes_pac or None
     return None
+
+
+def _rodar_flatpak(args):
+    if rodar is not fontes.rodar:
+        return rodar(args)
+    return fontes.rodar_flatpak(args)
 
 
 def _flatpaks_instalados():
     """(apps_ids, todos_ids) ou None se flatpak não existir ou falhar."""
     if not shutil.which("flatpak"):
         return None
-    r_apps = rodar(["flatpak", "list", "--app", "--columns=application"])
-    r_todos = rodar(["flatpak", "list", "--columns=application"])
+    r_apps = _rodar_flatpak(["flatpak", "list", "--app", "--columns=application"])
+    r_todos = _rodar_flatpak(["flatpak", "list", "--columns=application"])
     if r_apps.returncode != 0 or r_todos.returncode != 0:
         return None
     apps = {x.strip() for x in r_apps.stdout.splitlines() if x.strip()}
@@ -211,13 +244,69 @@ def _snaps_instalados():
     r = rodar(["snap", "list"])
     if r.returncode != 0:
         return None
-    return {linha.split()[0] for linha in r.stdout.splitlines()[1:] if linha.split()}
+    texto = (r.stdout or "") + "\n" + (r.stderr or "")
+    if "no snaps are installed" in texto.casefold():
+        return set()
+    linhas = [linha for linha in r.stdout.splitlines() if linha.strip()]
+    if not linhas or not linhas[0].startswith("Name"):
+        return None
+    return {linha.split()[0] for linha in linhas[1:] if linha.split()}
 
 
-def _seguro_orfao(caminho, protegidas):
+def _sem_symlink_ate(caminho, raiz=None):
+    """True se nem `caminho` nem seus diretórios pais (desde `raiz` ou `/`) forem symlinks."""
+    abs_cam = os.path.abspath(caminho)
+    if raiz is not None:
+        abs_raiz = os.path.abspath(raiz)
+        if abs_cam != abs_raiz and not abs_cam.startswith(abs_raiz + os.sep):
+            abs_raiz = os.path.sep
+    else:
+        abs_raiz = os.path.sep
+    atual = abs_cam
+    while True:
+        if os.path.islink(atual):
+            return False
+        if atual == abs_raiz:
+            return True
+        pai = os.path.dirname(atual)
+        if pai == atual:
+            return True
+        atual = pai
+
+
+def _raiz_verificacao(base, home):
+    abs_base = os.path.abspath(base)
+    abs_home = os.path.abspath(home)
+    if abs_base == abs_home or abs_base.startswith(abs_home + os.sep):
+        return abs_home
+    return None
+
+
+def _recente(caminho, limite_mtime, max_arquivos=500):
+    """True se a própria pasta ou algum item interno tiver mtime >= limite_mtime."""
+    try:
+        if os.lstat(caminho).st_mtime >= limite_mtime:
+            return True
+    except OSError:
+        return True
+    vistos = 0
+    for raiz, subpastas, arquivos in os.walk(caminho, followlinks=False):
+        for nome in (*subpastas, *arquivos):
+            vistos += 1
+            try:
+                if os.lstat(os.path.join(raiz, nome)).st_mtime >= limite_mtime:
+                    return True
+            except OSError:
+                return True
+            if vistos >= max_arquivos:
+                return False
+    return False
+
+
+def _seguro_orfao(caminho, protegidas, raiz=None):
     return (
         os.path.isdir(caminho)
-        and not os.path.islink(caminho)
+        and _sem_symlink_ate(caminho, raiz)
         and not os.path.ismount(caminho)
         and not limpeza.tem_montagem(caminho)
         and not limpeza.e_protegido(caminho, protegidas)
@@ -232,6 +321,7 @@ def orfaos(dias_minimos=7, agora=None):
     """
     agora = time.time() if agora is None else agora
     limite_mtime = agora - dias_minimos * 86400
+    home = casa()
     protegidas = [*limpeza.sempre_protegidas(), *config.protegidas()]
     achados = []
     vistas = set()
@@ -239,30 +329,40 @@ def orfaos(dias_minimos=7, agora=None):
     # 1. Certeza alta: ~/.var/app/<id> e ~/snap/<nome>
     fp = _flatpaks_instalados()
     if fp is not None:
-        fp_apps, fp_todos = fp
-        for pasta in limpeza.dentro(casa(".var", "app")):
-            app_id = os.path.basename(pasta)
-            if app_id in fp_apps or not _seguro_orfao(pasta, protegidas):
-                continue
-            vistas.add(os.path.realpath(pasta))
-            achados.append(Orfao(
-                pasta, DADOS, limpeza.ocupado(pasta), "exata",
-                "Flatpak não está mais instalado (certeza alta). Vai para a lixeira.",
-            ))
+        _fp_apps, fp_todos = fp
+        base_fp = casa(".var", "app")
+        raiz_fp = _raiz_verificacao(base_fp, home)
+        if os.path.isdir(base_fp) and _sem_symlink_ate(base_fp, raiz_fp):
+            for pasta in limpeza.dentro(base_fp):
+                app_id = os.path.basename(pasta)
+                if app_id in fp_todos or not _seguro_orfao(pasta, protegidas, raiz_fp):
+                    continue
+                if _recente(pasta, limite_mtime):
+                    continue
+                vistas.add(os.path.realpath(pasta))
+                achados.append(Orfao(
+                    pasta, DADOS, limpeza.ocupado(pasta), "exata",
+                    "Flatpak não está mais instalado (certeza alta). Vai para a lixeira.",
+                ))
     else:
         fp_todos = set()
 
     snaps = _snaps_instalados()
     if snaps is not None:
-        for pasta in limpeza.dentro(casa("snap")):
-            nome_snap = os.path.basename(pasta)
-            if nome_snap in snaps or not _seguro_orfao(pasta, protegidas):
-                continue
-            vistas.add(os.path.realpath(pasta))
-            achados.append(Orfao(
-                pasta, DADOS, limpeza.ocupado(pasta), "exata",
-                "Snap não está mais instalado (certeza alta). Vai para a lixeira.",
-            ))
+        base_snap = casa("snap")
+        raiz_snap = _raiz_verificacao(base_snap, home)
+        if os.path.isdir(base_snap) and _sem_symlink_ate(base_snap, raiz_snap):
+            for pasta in limpeza.dentro(base_snap):
+                nome_snap = os.path.basename(pasta)
+                if nome_snap in snaps or nome_snap in SNAPS_IGNORADOS or not _seguro_orfao(pasta, protegidas, raiz_snap):
+                    continue
+                if _recente(pasta, limite_mtime):
+                    continue
+                vistas.add(os.path.realpath(pasta))
+                achados.append(Orfao(
+                    pasta, DADOS, limpeza.ocupado(pasta), "exata",
+                    "Snap não está mais instalado (certeza alta). Vai para a lixeira.",
+                ))
 
     # 2. Heurística conservadora (fail closed se apps ou pacotes falharem)
     pacotes = _pacotes_sistema()
@@ -275,6 +375,7 @@ def orfaos(dias_minimos=7, agora=None):
     conhecidos = (
         GENERICOS
         | EXTRAS_ORFAOS
+        | _nomes_conhecidas()
         | {n.casefold() for n in (*limpeza.MODELOS, *limpeza.NAO_VOLTAM)}
         | pacotes
         | {x.casefold() for x in fp_todos}
@@ -283,31 +384,46 @@ def orfaos(dias_minimos=7, agora=None):
     )
     for app in apps:
         conhecidos |= nomes(app)
+        if app.nome:
+            conhecidos.add(app.nome.casefold())
         if app.id:
-            conhecidos.add(os.path.basename(app.id).casefold())
+            base_id = os.path.basename(app.id).casefold()
+            conhecidos.add(base_id)
             conhecidos.add(app.id.split(":")[0].casefold())
+            if "." in base_id:
+                sem_ext = re.sub(r"\.(appimage|desktop)$", "", base_id)
+                conhecidos.add(sem_ext)
+                ultimo = sem_ext.rsplit(".", 1)[-1]
+                if ultimo:
+                    conhecidos.add(ultimo)
+            if app.tipo == APPIMAGE or base_id.endswith(".appimage"):
+                sem_ext = re.sub(r"\.appimage$", "", base_id)
+                sem_ver = re.sub(r"[-_]\d.*$", "", sem_ext)
+                if sem_ver:
+                    conhecidos.add(sem_ver)
 
-    cache_home = limpeza.pasta_cache()
     raizes = (
-        (casa(".config"), CONFIGURACOES),
-        (casa(".local", "share"), DADOS),
-        (casa(".local", "state"), DADOS),
-        (cache_home, CACHE),
+        (_pasta_config(), CONFIGURACOES),
+        (limpeza.pasta_dados(), DADOS),
+        (_pasta_state(), DADOS),
+        (limpeza.pasta_cache(), CACHE),
     )
     for base, tipo in raizes:
+        raiz_base = _raiz_verificacao(base, home)
+        if not os.path.isdir(base) or not _sem_symlink_ate(base, raiz_base):
+            continue
         for pasta in limpeza.dentro(base):
             nome_p = os.path.basename(pasta)
             if nome_p.startswith(".") or len(nome_p) < 3:
                 continue
-            if nome_p.casefold() in conhecidos or not _seguro_orfao(pasta, protegidas):
+            if nome_p.casefold().startswith(limpeza.CACHE_MANTIDO):
+                continue
+            if nome_p.casefold() in conhecidos or not _seguro_orfao(pasta, protegidas, raiz_base):
                 continue
             real = os.path.realpath(pasta)
             if real in vistas:
                 continue
-            try:
-                if os.lstat(pasta).st_mtime >= limite_mtime:
-                    continue
-            except OSError:
+            if _recente(pasta, limite_mtime):
                 continue
             vistas.add(real)
             achados.append(Orfao(

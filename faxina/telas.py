@@ -200,16 +200,23 @@ class Limpeza(Adw.Bin):
             return
         grupos = [(c, itens) for c, itens in grupos if itens]
         soma = sum(i.tamanho for _, itens in grupos for i in itens)
-        aviso = "Não dá para desfazer."
-        if any(c.id == "cache" for c, _ in grupos):
-            aviso += " Feche os outros aplicativos antes de limpar o cache."
+        ids = {c.id for c, _ in grupos}
+        if ids == {"dados_orfaos"}:
+            aviso = "Vai para a lixeira. Você pode restaurar se precisar."
+            rotulo = f"Mover {tamanho(soma)} para a lixeira"
+            resumo = f"Move {tamanho(soma)} para a lixeira. Abra a categoria para ver os itens."
+        else:
+            aviso = "Os demais itens não têm volta; dados de apps removidos vão para a lixeira." if "dados_orfaos" in ids else "Não dá para desfazer."
+            if "cache" in ids:
+                aviso += " Feche os outros aplicativos antes de limpar o cache."
+            rotulo = f"Apagar {tamanho(soma)}"
+            resumo = f"Libera {tamanho(soma)}. Abra cada categoria para ver os itens."
         partes = []
         for c, itens in grupos:
             linhas_ = [(i.nome, "\n".join(x for x in (i.detalhe, i.local) if x), fontes.tamanho_legivel(i.tamanho)) for i in itens]
             partes.append((c.icone, c.nome, "1 item" if len(itens) == 1 else f"{len(itens)} itens",
                            tamanho(sum(i.tamanho for i in itens)), linhas_))
-        return janela_de_revisao(self.janela, f"Libera {tamanho(soma)}. Abra cada categoria para ver os itens.", partes, aviso,
-                                 f"Apagar {tamanho(soma)}", lambda: self.limpar(grupos, soma))
+        return janela_de_revisao(self.janela, resumo, partes, aviso, rotulo, lambda: self.limpar(grupos, soma))
 
     def varrer(self, grupos):
         """Troca a lista pela vassoura enquanto a limpeza acontece."""

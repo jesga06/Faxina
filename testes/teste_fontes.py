@@ -2478,9 +2478,13 @@ class DadosOrfaos(unittest.TestCase):
         ):
             p = os.path.join(self.t, rel)
             os.makedirs(p)
-            gravar(os.path.join(p, "a"), "x")
+            arq = os.path.join(p, "a")
+            gravar(arq, "x")
+            os.utime(arq, (ts, ts))
             os.utime(p, (ts, ts))
-        gravar(os.path.join(self.t, "bin", "meucli"), "#!/bin/sh\n")
+        cli = os.path.join(self.t, "bin", "meucli")
+        gravar(cli, "#!/bin/sh\n")
+        os.chmod(cli, 0o755)
 
         with mock.patch.object(sobras, "_flatpaks_instalados", return_value=({"org.ativo.App"}, {"org.ativo.App"})), \
                 mock.patch.object(sobras, "_snaps_instalados", return_value=set()), \
@@ -2507,6 +2511,205 @@ class DadosOrfaos(unittest.TestCase):
             limpeza.limpar({"dados_orfaos": [item]})
             apagar.assert_not_called()
             rodar.assert_called_once_with(["gio", "trash", "--", p], tempo=600)
+
+    def _criar_velha(self, caminho, dias=30):
+        ts = time.time() - dias * 86400
+        os.makedirs(caminho, exist_ok=True)
+        arq = os.path.join(caminho, "dados")
+        gravar(arq, "conteudo")
+        os.utime(arq, (ts, ts))
+        os.utime(caminho, (ts, ts))
+        return caminho
+
+    def test_cache_e_dados_orfaos_sem_dupla_contagem_nem_apagar(self):
+        orfao_cache = self._criar_velha(os.path.join(self.t, ".cache", "appsumido"))
+        ativo_cache = os.path.join(self.t, ".cache", "ativo")
+        gravar(os.path.join(ativo_cache, "a"), "1")
+        orfao_fp = self._criar_velha(os.path.join(self.t, ".var", "app", "org.removido.App"))
+        orfao_fp_cache = self._criar_velha(os.path.join(orfao_fp, "cache", "sub"))
+        velho = time.time() - 30 * 86400
+        os.utime(os.path.join(orfao_fp, "cache"), (velho, velho))
+        os.utime(orfao_fp, (velho, velho))
+
+        with mock.patch.object(sobras, "_flatpaks_instalados", return_value=(set(), set())), \
+                mock.patch.object(sobras, "_snaps_instalados", return_value=None), \
+                mock.patch.object(sobras, "_pacotes_sistema", return_value={"coreutils"}), \
+                mock.patch.object(sobras.fontes, "listar_tudo", return_value=([], [])) as listar:
+            itens_cache = limpeza.itens("cache")
+            self.assertEqual([i.nome for i in itens_cache], ["ativo"])
+            listar.reset_mock()
+            totais = limpeza.medir()
+            self.assertEqual(listar.call_count, 1)
+            self.assertGreater(totais["dados_orfaos"], 0)
+            self.assertEqual(totais["cache"], limpeza.ocupado(ativo_cache))
+
+        apagados = []
+        trash = []
+        with mock.patch.object(limpeza, "apagar", side_effect=lambda c: apagados.append(c) or True), \
+                mock.patch.object(limpeza, "rodar", side_effect=lambda args, **_: trash.append(args) or resposta(0)):
+            limpeza.limpar({
+                "cache": [
+                    limpeza.Item("appsumido", "", 10, [orfao_cache]),
+                    limpeza.Item("org.removido.App", "", 10, [orfao_fp_cache]),
+                    limpeza.Item("ativo", "", 10, [ativo_cache]),
+                ],
+                "dados_orfaos": [
+                    limpeza.Item("appsumido", "", 10, [orfao_cache]),
+                    limpeza.Item("org.removido.App", "", 10, [orfao_fp]),
+                ],
+            })
+        self.assertEqual(apagados, [ativo_cache])
+        self.assertEqual(trash, [["gio", "trash", "--", orfao_cache], ["gio", "trash", "--", orfao_fp]])
+
+    def test_conhecidas_cache_mantido_apps_e_heronite(self):
+        self.assertIn("heronite", sobras.EXTRAS_ORFAOS)
+        for rel in (
+            ".config/BraveSoftware",
+            ".cache/tracker3",
+            ".cache/keyring-123",
+            ".cache/gvfs-metadata",
+            ".cache/ibus",
+            ".config/libreoffice",
+            ".config/mycoolapp",
+            ".config/outro nome",
+            ".config/obsidian",
+            ".config/toolbox",
+            ".config/heronite",
+        ):
+            self._criar_velha(os.path.join(self.t, rel))
+        self._criar_velha(os.path.join(self.t, ".config", "appsumido"))
+
+        apps = [
+            f.App(f.FLATPAK, "org.libreoffice.LibreOffice", "LibreOffice"),
+            f.App(f.FLATPAK, "org.example.MyCoolApp", "Outro Nome"),
+            f.App(f.APPIMAGE, self.t + "/Apps/Obsidian-1.5.12.AppImage", "Obsidian"),
+            f.App(f.APPIMAGE, self.t + "/Apps/ToolBox_2.0-x86_64.AppImage", "Outro"),
+        ]
+        with mock.patch.object(sobras, "_flatpaks_instalados", return_value=(set(), set())), \
+                mock.patch.object(sobras, "_snaps_instalados", return_value=None), \
+                mock.patch.object(sobras, "_pacotes_sistema", return_value={"coreutils"}), \
+                mock.patch.object(sobras.fontes, "listar_tudo", return_value=(apps, [])):
+            achados = sobras.orfaos(dias_minimos=7)
+        self.assertEqual([os.path.basename(o.caminho) for o in achados], ["appsumido"])
+
+    def test_mtime_interno_e_ramo_exato(self):
+        velho = time.time() - 30 * 86400
+        recente = time.time() - 3600
+        for rel in (".config/intrecente", ".var/app/org.recente.Fp", "snap/recentesnap"):
+            p = os.path.join(self.t, rel)
+            sub = os.path.join(p, "sub")
+            os.makedirs(sub)
+            gravar(os.path.join(sub, "ativo"), "x")
+            os.utime(os.path.join(sub, "ativo"), (recente, recente))
+            os.utime(sub, (velho, velho))
+            os.utime(p, (velho, velho))
+        self._criar_velha(os.path.join(self.t, ".var", "app", "org.runtime.Base"))
+        self._criar_velha(os.path.join(self.t, "snap", "bin"))
+        self._criar_velha(os.path.join(self.t, "snap", "common"))
+
+        with mock.patch.object(sobras, "_flatpaks_instalados", return_value=(set(), {"org.runtime.Base"})), \
+                mock.patch.object(sobras, "_snaps_instalados", return_value=set()), \
+                mock.patch.object(sobras, "_pacotes_sistema", return_value={"coreutils"}), \
+                mock.patch.object(sobras.fontes, "listar_tudo", return_value=([], [])):
+            self.assertEqual(sobras.orfaos(dias_minimos=7), [])
+
+    def test_symlinks_em_pais_e_folha(self):
+        real_var = self._criar_velha(os.path.join(self.t, "real_var"))
+        self._criar_velha(os.path.join(real_var, "app", "org.sumido.App"))
+        os.symlink(real_var, os.path.join(self.t, ".var"))
+
+        real_cfg_pai = os.path.join(self.t, "real_cfg_pai")
+        self._criar_velha(os.path.join(real_cfg_pai, "conf", "appsumido"))
+        os.symlink(real_cfg_pai, os.path.join(self.t, "link_pai"))
+
+        real_snap = os.path.join(self.t, "real_snap")
+        self._criar_velha(os.path.join(real_snap, "velhosnap"))
+        os.symlink(real_snap, os.path.join(self.t, "snap"))
+
+        cfg_folha = os.path.join(self.t, "alvo_folha")
+        self._criar_velha(cfg_folha)
+        os.makedirs(os.path.join(self.t, ".local", "share"), exist_ok=True)
+        os.symlink(cfg_folha, os.path.join(self.t, ".local", "share", "folhalink"))
+
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME=self.t + "/link_pai/conf"), \
+                mock.patch.object(sobras, "_flatpaks_instalados", return_value=(set(), set())), \
+                mock.patch.object(sobras, "_snaps_instalados", return_value=set()), \
+                mock.patch.object(sobras, "_pacotes_sistema", return_value={"coreutils"}), \
+                mock.patch.object(sobras.fontes, "listar_tudo", return_value=([], [])):
+            self.assertEqual(sobras.orfaos(dias_minimos=7), [])
+
+    def test_xdg_customizado_snaps_vazios_pacotes_vazios_e_path(self):
+        xdg_cfg = os.path.join(self.t, "xcfg")
+        xdg_data = os.path.join(self.t, "xdata")
+        xdg_state = os.path.join(self.t, "xstate")
+        xdg_cache = os.path.join(self.t, "xcache")
+        self._criar_velha(os.path.join(xdg_cfg, "appcfg"))
+        self._criar_velha(os.path.join(xdg_data, "appdata"))
+        self._criar_velha(os.path.join(xdg_state, "appstate"))
+        self._criar_velha(os.path.join(xdg_cache, "appcache"))
+        self._criar_velha(os.path.join(xdg_cfg, "naoexec"))
+        self._criar_velha(os.path.join(xdg_cfg, "dirnobin"))
+        self._criar_velha(os.path.join(xdg_cfg, "relbin"))
+        self._criar_velha(os.path.join(xdg_cfg, "okbin"))
+
+        bin_dir = os.path.join(self.t, "bin")
+        gravar(os.path.join(bin_dir, "naoexec"), "#!/bin/sh\n")  # sem +x
+        os.makedirs(os.path.join(bin_dir, "dirnobin"))  # pasta com +x
+        alvo_ok = os.path.join(self.t, "real_okbin")
+        gravar(alvo_ok, "#!/bin/sh\n")
+        os.chmod(alvo_ok, 0o755)
+        os.symlink(alvo_ok, os.path.join(bin_dir, "okbin"))
+
+        rel_dir = os.path.join(self.t, "rel_path")
+        gravar(os.path.join(rel_dir, "relbin"), "#!/bin/sh\n")
+        os.chmod(os.path.join(rel_dir, "relbin"), 0o755)
+
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME=xdg_cfg, XDG_DATA_HOME=xdg_data,
+                             XDG_STATE_HOME=xdg_state, XDG_CACHE_HOME=xdg_cache,
+                             PATH="rel_path" + os.pathsep + bin_dir), \
+                mock.patch.object(sobras, "_flatpaks_instalados", return_value=None), \
+                mock.patch.object(sobras, "_snaps_instalados", return_value=None), \
+                mock.patch.object(sobras, "_pacotes_sistema", return_value={"coreutils"}), \
+                mock.patch.object(sobras.fontes, "listar_tudo", return_value=([], [])):
+            achados = {os.path.basename(o.caminho) for o in sobras.orfaos(dias_minimos=7)}
+        self.assertEqual(achados, {"appcfg", "appdata", "appstate", "appcache", "naoexec", "dirnobin", "relbin"})
+
+        with mock.patch.object(sobras.shutil, "which", return_value="/usr/bin/snap"), \
+                mock.patch.object(sobras, "rodar", return_value=resposta(0, "", "No snaps are installed yet.")):
+            self.assertEqual(sobras._snaps_instalados(), set())
+        with mock.patch.object(sobras.shutil, "which", return_value="/usr/bin/snap"), \
+                mock.patch.object(sobras, "rodar", return_value=resposta(0, "", "")):
+            self.assertIsNone(sobras._snaps_instalados())
+
+        with mock.patch.object(sobras.fontes, "base_arch", return_value=True), \
+                mock.patch.object(sobras.arch, "instalados", return_value={}):
+            self.assertIsNone(sobras._pacotes_sistema())
+        with mock.patch.object(sobras.fontes, "base_arch", return_value=False), \
+                mock.patch.object(sobras.fontes, "base_fedora", return_value=True), \
+                mock.patch.object(sobras.fontes, "base_debian", return_value=False), \
+                mock.patch.object(sobras, "rodar", return_value=resposta(0, "")):
+            self.assertIsNone(sobras._pacotes_sistema())
+        with mock.patch.object(sobras.fontes, "base_arch", return_value=False), \
+                mock.patch.object(sobras.fontes, "base_debian", return_value=True), \
+                mock.patch.object(sobras, "rodar", return_value=resposta(0, "")):
+            self.assertIsNone(sobras._pacotes_sistema())
+
+    def test_limpar_dados_orfaos_checa_gio_link_e_montagem(self):
+        alvo = self._criar_velha(os.path.join(self.t, ".config", "appsumido"))
+        link = os.path.join(self.t, ".config", "atlink")
+        os.symlink(alvo, link)
+
+        with mock.patch.object(limpeza, "rodar", return_value=resposta(127, "", "gio não está instalado")):
+            self.assertEqual(limpeza.limpar({"dados_orfaos": [limpeza.Item("appsumido", "", 1, [alvo])]}), 1)
+        with mock.patch.object(limpeza, "rodar", return_value=resposta(0)):
+            self.assertEqual(limpeza.limpar({"dados_orfaos": [limpeza.Item("appsumido", "", 1, [alvo])]}), 1)
+        with mock.patch.object(limpeza, "rodar") as rodar:
+            self.assertEqual(limpeza.limpar({"dados_orfaos": [limpeza.Item("atlink", "", 1, [link])]}), 1)
+            rodar.assert_not_called()
+        with mock.patch.object(limpeza, "tem_montagem", return_value=True), \
+                mock.patch.object(limpeza, "rodar") as rodar:
+            self.assertEqual(limpeza.limpar({"dados_orfaos": [limpeza.Item("appsumido", "", 1, [alvo])]}), 1)
+            rodar.assert_not_called()
 
 
 if __name__ == "__main__":
