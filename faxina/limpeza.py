@@ -99,7 +99,8 @@ def pasta_lixeira():
 
 def ocupado(caminho):
     """Espaço em disco de um arquivo ou pasta, sem seguir links nem descer em montagens remotas."""
-    if e_remoto(caminho):
+    montagens = _ler_montagens_ou_none()
+    if montagens is None or _e_remoto_em(caminho, montagens):
         return 0
     try:
         total = os.lstat(caminho).st_blocks * 512
@@ -107,7 +108,8 @@ def ocupado(caminho):
         return 0
     if os.path.isdir(caminho) and not os.path.islink(caminho):
         for pasta, subpastas, arquivos in os.walk(caminho):
-            subpastas[:] = [s for s in subpastas if not e_remoto(os.path.join(pasta, s))]
+            subpastas[:] = [s for s in subpastas if not _e_remoto_em(os.path.join(pasta, s), montagens)]
+            arquivos = [a for a in arquivos if not _e_remoto_em(os.path.join(pasta, a), montagens)]
             for nome in subpastas + arquivos:
                 try:
                     total += os.lstat(os.path.join(pasta, nome)).st_blocks * 512
@@ -529,54 +531,128 @@ REMOTOS = {
     "nfs", "nfs4", "cifs", "smb3", "smbfs", "ncpfs",
     "fuse.rclone", "fuse.sshfs", "sshfs", "fuse.s3fs", "fuse.davfs", "davfs",
     "fuse.gvfsd-fuse", "fuse.curlftpfs", "fuse.gcsfuse", "fuse.webdav", "fuse.onedrive",
+    "fuse.kio-fuse", "9p", "ceph", "fuse.ceph", "glusterfs", "fuse.glusterfs",
+    "fuse.google-drive-ocamlfuse", "fuse.dropbox", "autofs",
 }
 
 
-def ler_montagens(montados="/proc/self/mounts"):
-    """Lista (ponto, tipo, origem) com escapes octais decodificados."""
+def _normalizar_caminho(caminho):
+    return os.path.normpath(os.path.abspath(caminho))
+
+
+def _normalizar_ponto(ponto):
+    return ponto.rstrip("/") or "/"
+
+
+def _esta_sob(caminho, base):
+    b = _normalizar_ponto(base)
+    return caminho == b or b == "/" or caminho.startswith(b + "/")
+
+
+def _candidatos_ponto(ponto, tipo):
+    p = _normalizar_ponto(ponto)
+    if p == "/":
+        return ("/",)
+    pai, nome = os.path.split(p)
+    if tipo in REMOTOS:
+        # Resolve só os pais (ex.: /var/run -> /run) sem fazer lstat na raiz remota.
+        real = _normalizar_ponto(os.path.join(os.path.realpath(pai), nome))
+    else:
+        real = _normalizar_ponto(os.path.realpath(p))
+    return (p,) if real == p else (p, real)
+
+
+def _ler_montagens_ou_none(montados="/proc/self/mounts"):
+    """Lista (ponto, tipo, origem) com escapes octais decodificados, ou None se a leitura falhar."""
     achadas = []
     try:
         with open(montados, encoding="utf-8", errors="replace") as arq:
             for linha in arq:
-                c = linha.split(" ")
-                if len(c) < 3:
+                c = linha.rstrip("\r\n").split(" ")
+                if len(c) < 3 or not c[1]:
                     continue
                 ponto = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), c[1])
-                achadas.append((ponto, c[2], c[0]))
+                achadas.append((_normalizar_ponto(ponto), c[2], c[0]))
     except OSError:
-        return []
+        return None
     return achadas
 
 
-def _montagem_mais_proxima(caminho, montados="/proc/self/mounts"):
-    real, melhor = os.path.realpath(caminho), ("", "")
-    for ponto, tipo, _ in ler_montagens(montados):
-        base = ponto.rstrip("/")
-        if (real == ponto or real.startswith(base + "/")) and len(ponto) >= len(melhor[0]):
-            melhor = (ponto, tipo)
+def ler_montagens(montados="/proc/self/mounts"):
+    """Lista (ponto, tipo, origem) com escapes octais decodificados."""
+    return _ler_montagens_ou_none(montados) or []
+
+
+def _montagem_mais_proxima_em(caminho, montagens):
+    """(ponto, tipo) mais específico que contém `caminho`. Checa lexical antes de realpath."""
+    lex = _normalizar_caminho(caminho)
+    melhor, melhor_len = ("", ""), 0
+    for ponto, tipo, _ in montagens:
+        p = _normalizar_ponto(ponto)
+        if _esta_sob(lex, p) and len(p) >= melhor_len:
+            melhor, melhor_len = (p, tipo), len(p)
+    if melhor[1] in REMOTOS:
+        return melhor
+    real = _normalizar_caminho(os.path.realpath(caminho))
+    caminhos = (lex,) if real == lex else (lex, real)
+    for ponto, tipo, _ in montagens:
+        p_norm = _normalizar_ponto(ponto)
+        for cand in _candidatos_ponto(p_norm, tipo):
+            if any(_esta_sob(c, cand) for c in caminhos) and len(cand) >= melhor_len:
+                melhor, melhor_len = (p_norm, tipo), len(cand)
     return melhor
+
+
+def _montagem_mais_proxima(caminho, montados="/proc/self/mounts"):
+    montagens = _ler_montagens_ou_none(montados)
+    if montagens is None:
+        return None
+    return _montagem_mais_proxima_em(caminho, montagens)
+
+
+def _e_remoto_em(caminho, montagens):
+    _, tipo = _montagem_mais_proxima_em(caminho, montagens)
+    return tipo in REMOTOS
 
 
 def tipo_do_sistema(caminho, montados="/proc/self/mounts"):
     """Sistema de arquivos do ponto de montagem mais próximo."""
-    return _montagem_mais_proxima(caminho, montados)[1]
+    achado = _montagem_mais_proxima(caminho, montados)
+    return "" if achado is None else achado[1]
 
 
 def ponto_remoto(caminho, montados="/proc/self/mounts"):
     """Ponto de montagem remoto que contém `caminho`, ou string vazia."""
-    ponto, tipo = _montagem_mais_proxima(caminho, montados)
+    achado = _montagem_mais_proxima(caminho, montados)
+    if achado is None:
+        return ""
+    ponto, tipo = achado
     return ponto if tipo in REMOTOS else ""
 
 
 def e_remoto(caminho, montados="/proc/self/mounts"):
-    """Verdadeiro quando `caminho` é ou está dentro de uma montagem remota/nuvem."""
-    return bool(ponto_remoto(caminho, montados))
+    """Verdadeiro quando `caminho` é ou está dentro de uma montagem remota/nuvem (ou falha ao ler montagens)."""
+    montagens = _ler_montagens_ou_none(montados)
+    if montagens is None:
+        return True
+    return _e_remoto_em(caminho, montagens)
 
 
 def tem_montagem(pasta, montados="/proc/self/mounts"):
     """Um pendrive ou uma nuvem montada dentro da pasta seria esvaziada junto com ela."""
-    real = os.path.realpath(pasta)
-    return any(p == real or p.startswith(real + os.sep) for p, _, _ in ler_montagens(montados))
+    montagens = _ler_montagens_ou_none(montados)
+    if montagens is None:
+        return True
+    lex = _normalizar_caminho(pasta)
+    if any(_esta_sob(_normalizar_ponto(p), lex) for p, _, _ in montagens):
+        return True
+    real = _normalizar_caminho(os.path.realpath(pasta))
+    alvos = (lex,) if real == lex else (lex, real)
+    for ponto, tipo, _ in montagens:
+        for cand in _candidatos_ponto(ponto, tipo):
+            if any(_esta_sob(cand, a) for a in alvos):
+                return True
+    return False
 
 
 def _destravar(topo):

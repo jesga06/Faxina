@@ -59,7 +59,10 @@ def planejar(escolhidos):
     casa, plano, protegidas = os.path.realpath(os.path.expanduser("~")), Plano(), config.protegidas()
     ordem = [BOA, MEDIA, NENHUMA]
     for c in dict.fromkeys(os.path.abspath(c) for c in escolhidos):
-        real, nome = os.path.realpath(c), os.path.basename(c)
+        nome = os.path.basename(c)
+        if limpeza.e_remoto(c):
+            raise Falha(f"{nome} está em uma pasta remota ou na nuvem. O Faxina não tritura arquivos remotos.")
+        real = os.path.realpath(c)
         fora = [d for d in limpeza.discos_externos() if real.startswith(os.path.realpath(d) + os.sep)]
         if real == casa or casa.startswith(real.rstrip("/") + os.sep):
             raise Falha("Isto apagaria a sua pasta pessoal inteira.")
@@ -72,12 +75,35 @@ def planejar(escolhidos):
         if limpeza.e_remoto(real):
             raise Falha(f"{nome} está em uma pasta remota ou na nuvem. O Faxina não tritura arquivos remotos.")
         if os.path.isdir(c):
+            if limpeza.tem_montagem(c):
+                raise Falha(f"Há outro disco ou pasta remota montada dentro de {nome}.")
             plano.pastas.append(c)
-            for raiz, subpastas, nomes in os.walk(c):
-                if raiz != c and os.path.ismount(raiz):
+
+            def ao_falhar(erro, base=c, rotulo=nome):
+                alvo = erro.filename or base
+                if limpeza.e_remoto(alvo) or limpeza.tem_montagem(alvo):
+                    raise Falha(f"Há uma pasta remota ou outro disco montado dentro de {rotulo}.")
+                raise Falha(f"Não deu para conferir {os.path.basename(alvo) or rotulo}: {erro.strerror}.")
+
+            for raiz, subpastas, nomes in os.walk(c, onerror=ao_falhar):
+                if raiz != c and (limpeza.e_remoto(raiz) or os.path.ismount(raiz)):
                     raise Falha(f"Há outro disco montado dentro de {nome}.")
                 # Atalhos para pastas aparecem como subpastas: sai só o atalho.
                 atalhos = [s for s in subpastas if os.path.islink(os.path.join(raiz, s))]
+                for s in subpastas:
+                    if s in atalhos:
+                        continue
+                    p = os.path.join(raiz, s)
+                    if limpeza.e_remoto(p):
+                        subpastas[:] = []
+                        raise Falha(f"Há uma pasta remota ou na nuvem dentro de {nome}. O Faxina não tritura arquivos remotos.")
+                    if os.path.ismount(p) or limpeza.tem_montagem(p):
+                        subpastas[:] = []
+                        raise Falha(f"Há outro disco montado dentro de {nome}.")
+                for n in nomes:
+                    p = os.path.join(raiz, n)
+                    if limpeza.e_remoto(p):
+                        raise Falha(f"{n} está em uma pasta remota ou na nuvem. O Faxina não tritura arquivos remotos.")
                 plano.pastas += [os.path.join(raiz, s) for s in subpastas if s not in atalhos]
                 plano.arquivos += [(p, 0 if os.path.islink(p) else os.lstat(p).st_size) for p in (os.path.join(raiz, n) for n in [*nomes, *atalhos])]
         elif os.path.isfile(c):
