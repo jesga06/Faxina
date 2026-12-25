@@ -27,7 +27,7 @@ class Categoria:
     grupo: str
 
 
-GRUPOS = ("Arquivos", "Sistema", "Rastros")
+GRUPOS = ("Arquivos", "Sistema", "Rastros", "Desenvolvimento")
 CATEGORIAS = [
     Categoria("lixeira", "ph-trash-symbolic", "Lixeira", "Arquivos que você já apagou", True, False, "Arquivos"),
     Categoria("externa", "ph-usb-symbolic", "Lixeira de pendrives e HDs externos",
@@ -49,6 +49,8 @@ CATEGORIAS = [
     Categoria("terminal", "ph-terminal-window-symbolic", "Histórico do terminal", "Comandos que você já digitou", False, False, "Rastros"),
     Categoria("atalhos", "ph-link-break-symbolic", "Atalhos quebrados",
               "Itens do menu que abrem programas que não existem mais", False, False, "Rastros"),
+    Categoria("dev_cache", "ph-code-symbolic", "Caches de desenvolvimento",
+              "Downloads recriáveis de pip, uv, npm, yarn, pnpm, cargo, go e gradle", False, False, "Desenvolvimento"),
 ]
 
 # Downloads grandes que ficam em ~/.cache, mas não são recriados sozinhos.
@@ -150,8 +152,34 @@ def alvos(cat):
     raise ValueError(cat)
 
 
+DEV_CACHE_PASTA_NOMES = ("pip", "uv", "pypoetry", "yarn", "pnpm", "go-build")
+
+
+def dev_cache_alvos():
+    """[(nome, caminho)] de caches recriáveis de ferramentas de desenvolvimento."""
+    cache = pasta_cache()
+    return [
+        ("Python (pip)", os.path.join(cache, "pip")),
+        ("Python (uv)", os.path.join(cache, "uv")),
+        ("Python (poetry)", os.path.join(cache, "pypoetry", "cache")),
+        ("Node (npm)", casa(".npm", "_cacache")),
+        ("Node (yarn)", os.path.join(cache, "yarn")),
+        ("Node (pnpm)", os.path.join(cache, "pnpm")),
+        ("Rust (cargo)", casa(".cargo", "registry", "cache")),
+        ("Go (build)", os.path.join(cache, "go-build")),
+        ("Java (gradle)", casa(".gradle", "caches")),
+    ]
+
+
+def disponivel(cat_id):
+    if cat_id == "dev_cache":
+        return any(os.path.isdir(caminho) for _, caminho in dev_cache_alvos())
+    return True
+
+
 def mantivel(caminho):
-    return not os.path.basename(caminho).startswith(CACHE_MANTIDO) and not os.path.ismount(caminho)
+    nome = os.path.basename(caminho)
+    return not nome.startswith(CACHE_MANTIDO) and nome not in DEV_CACHE_PASTA_NOMES and not os.path.ismount(caminho)
 
 
 # ---------- pastas protegidas ----------
@@ -469,6 +497,12 @@ def itens(cat):
     achados = []
     if cat == "sobras":
         achados = [Item(n, f"Versão {v}", t) for n, (v, t) in sobras().items()]
+    elif cat == "dev_cache":
+        for nome_dev, caminho_dev in dev_cache_alvos():
+            if os.path.isdir(caminho_dev) and not os.path.islink(caminho_dev) and not os.path.ismount(caminho_dev) and not tem_montagem(caminho_dev):
+                tam = ocupado(caminho_dev)
+                if tam > 0:
+                    achados.append(Item(nome_dev, "Cache de desenvolvimento (recriável)", tam, [caminho_dev], curto(caminho_dev)))
     elif cat == "snaps":
         for nome, versao, rev in snaps_antigos():
             c = f"/var/lib/snapd/snaps/{nome}_{rev}.snap"

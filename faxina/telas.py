@@ -114,14 +114,26 @@ class Limpeza(Adw.Bin):
         self.resumo = texto("Calculando", "apoio")
         topo.append(self.total)
         topo.append(self.resumo)
+        atalhos_sel = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, margin_top=4)
+        btn_padrao = Gtk.Button(label="Padrão", css_classes=["filtro"], tooltip_text="Marcar apenas as categorias recomendadas")
+        btn_padrao.connect("clicked", lambda *_: self.aplicar_selecao(padrao=True))
+        btn_nenhum = Gtk.Button(label="Nenhum", css_classes=["filtro"], tooltip_text="Desmarcar todas as categorias")
+        btn_nenhum.connect("clicked", lambda *_: self.aplicar_selecao(padrao=False))
+        atalhos_sel.append(btn_padrao)
+        atalhos_sel.append(btn_nenhum)
+        topo.append(atalhos_sel)
         tudo.append(topo)
 
         corpos = {}
+        secoes = {}
+        visiveis = {}
         for nome in limpeza.GRUPOS:
             secao, corpos[nome] = coluna(10), lista()
             secao.append(texto(nome, "secao", xalign=0))
             secao.append(corpos[nome])
             tudo.append(secao)
+            secoes[nome] = secao
+            visiveis[nome] = 0
         for c in limpeza.CATEGORIAS:
             linha = Adw.ActionRow(title=c.nome, subtitle=c.descricao)
             linha.add_prefix(Gtk.Image(icon_name=c.icone, pixel_size=22))
@@ -131,8 +143,14 @@ class Limpeza(Adw.Bin):
             linha.add_suffix(valor)
             linha.add_suffix(caixa)
             linha.set_activatable_widget(caixa)
+            ativa = limpeza.disponivel(c.id)
+            linha.set_visible(ativa)
+            if ativa:
+                visiveis[c.grupo] += 1
             corpos[c.grupo].append(linha)
             self.caixas[c.id], self.valores[c.id] = caixa, valor
+        for nome, secao in secoes.items():
+            secao.set_visible(visiveis[nome] > 0)
 
         pe = coluna(12, halign=Gtk.Align.CENTER)
         self.botao = Gtk.Button(label="Limpar selecionados", css_classes=["principal", "redondo"], halign=Gtk.Align.CENTER,
@@ -170,6 +188,12 @@ class Limpeza(Adw.Bin):
                 depois(tamanhos)
         em_segundo_plano(limpeza.medir, pronto)
 
+    def aplicar_selecao(self, padrao):
+        for c in limpeza.CATEGORIAS:
+            ativo = c.marcada if (padrao and limpeza.disponivel(c.id)) else False
+            self.caixas[c.id].set_active(ativo)
+        self.somar()
+
     def escolhidas(self):
         return [c for c in limpeza.CATEGORIAS if self.caixas[c.id].get_active()]
 
@@ -201,6 +225,8 @@ class Limpeza(Adw.Bin):
         grupos = [(c, itens) for c, itens in grupos if itens]
         soma = sum(i.tamanho for _, itens in grupos for i in itens)
         aviso = "Não dá para desfazer."
+        if any(c.id in ("dados_orfaos", "jogos_dados") for c, _ in grupos):
+            aviso = "Itens marcados como Lixeira podem ser restaurados depois. Os demais não têm volta."
         if any(c.id == "cache" for c, _ in grupos):
             aviso += " Feche os outros aplicativos antes de limpar o cache."
         partes = []

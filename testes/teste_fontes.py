@@ -2455,5 +2455,30 @@ class NovaVersao(ComPastaPropria):
         self.assertEqual(os.listdir(sobra), [])
 
 
+class DevCache(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.t = os.path.realpath(t.name)
+        env = mock.patch.dict(os.environ, HOME=self.t, XDG_CACHE_HOME=self.t + "/.cache", XDG_CONFIG_HOME=self.t + "/.config")
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_detecta_dev_cache_sem_duplicar_nem_tocar_bin_ou_modelos(self):
+        gravar(os.path.join(self.t, ".cache", "pip", "whl.bin"), b"p" * 4000)
+        gravar(os.path.join(self.t, ".npm", "_cacache", "obj"), b"n" * 4000)
+        gravar(os.path.join(self.t, ".cargo", "registry", "cache", "c.crate"), b"r" * 4000)
+        gravar(os.path.join(self.t, ".cargo", "bin", "rustc"), b"b" * 4000)
+        gravar(os.path.join(self.t, ".cache", "huggingface", "m.bin"), b"m" * 4000)
+        gravar(os.path.join(self.t, ".cache", "comum", "x.bin"), b"x" * 4000)
+
+        dev = limpeza.itens("dev_cache")
+        nomes_dev = {i.nome for i in dev}
+        self.assertEqual(nomes_dev, {"Python (pip)", "Node (npm)", "Rust (cargo)"})
+        self.assertFalse(any(".cargo/bin" in c for i in dev for c in i.caminhos))
+        self.assertEqual({i.nome for i in limpeza.itens("cache")}, {"comum"})
+        self.assertTrue(limpeza.disponivel("dev_cache"))
+
+
 if __name__ == "__main__":
     unittest.main()
