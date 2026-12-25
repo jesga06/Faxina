@@ -19,6 +19,8 @@ Entregar a limpeza do computador para um programa pede confiança. Esta página 
 | Cache de aplicativos | Arquivos temporários. Alguns programas abrem mais devagar na primeira vez | |
 | Pacotes baixados | Instaladores que o apt ou o dnf5 já usou. No Arch, só os de versões antigas | ✓ |
 | Pacotes que sobraram | Vieram com programas que você não tem mais. No Arch, quem tem ícone no menu fica | |
+| Configurações de pacotes removidos | Restos de configuração de pacotes `.deb` já removidos (estado `rc`) | |
+| Runtimes Flatpak sem uso | Bibliotecas antigas que nenhum aplicativo instalado usa mais | |
 | Versões antigas de Snap | Guardadas para voltar atrás | |
 | Relatórios de falha | Só interessam a quem desenvolve | |
 | Registros antigos | Com mais de 7 dias | |
@@ -26,6 +28,8 @@ Entregar a limpeza do computador para um programa pede confiança. Esta página 
 | Recentes dos programas | VLC, LibreOffice, mpv e Editor de Texto | |
 | Histórico do terminal | Os comandos que você digitou | |
 | Atalhos quebrados | Itens do menu que abrem programas que não existem mais | |
+
+Categorias que não se aplicam ao sistema ou às ferramentas instaladas ficam ocultas.
 
 ### O que fica mesmo dentro do cache
 
