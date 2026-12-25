@@ -1569,7 +1569,7 @@ class Confirmacao(unittest.TestCase):
             with open(os.path.join(raiz, nome), encoding="utf-8") as arq:
                 return arq.read()
         for nome, chamada, guarda in (("tela_espaco.py", "self.apagar(itens, depois)", "self.janela.perguntar("), ("tela_instalar.py", "self.instalar(a, plano)", "self.cabeca("), ("tela_repetidos.py", "self.mandar(escolhidas)", "self.janela.perguntar("),
-                                      ("tela_triturador.py", "self.triturar(plano, quantos_)", "janela_de_revisao("), ("telas.py", "self.limpar(grupos, soma)", "janela_de_revisao("),
+                                      ("tela_triturador.py", "self.triturar(plano, quantos_)", "janela_de_revisao("), ("telas.py", "self.limpar(grupos, soma, antes_por_cat)", "janela_de_revisao("),
                                       ("telas.py", "self.apagar_backup(b)", "self.janela.perguntar(")):
             s = ler(nome)
             self.assertEqual(s.count(chamada), 1, chamada)
@@ -2453,6 +2453,20 @@ class NovaVersao(ComPastaPropria):
                                env={"PATH": programas + ":/usr/bin:/bin", "SAIU": saiu, "QUEM": quem, "TMPDIR": sobra}, check=False)
             self.assertEqual((r.returncode, os.path.exists(saiu)), (codigo, codigo == 0))
         self.assertEqual(os.listdir(sobra), [])
+
+
+class SelecaoRevisao(unittest.TestCase):
+    def test_filtrar_escolhidos_parcial_atomico_e_ordem(self):
+        cat_cache = next(c for c in limpeza.CATEGORIAS if c.id == "cache")
+        cat_sobras = next(c for c in limpeza.CATEGORIAS if c.id == "sobras")
+        cat_mini = next(c for c in limpeza.CATEGORIAS if c.id == "miniaturas")
+        i1, i2, i3 = limpeza.Item("a", "", 10), limpeza.Item("b", "", 20), limpeza.Item("c", "", 30)
+        grupos = [(cat_cache, [i1, i2]), (cat_sobras, [i1, i3]), (cat_mini, [i2])]
+
+        self.assertEqual(limpeza.filtrar_escolhidos(grupos, {"cache": {1}, "sobras": {0}, "miniaturas": set()}),
+                         [(cat_cache, [i2]), (cat_sobras, [i1, i3])])
+        self.assertEqual(limpeza.filtrar_escolhidos(grupos, {"cache": set(), "sobras": set(), "miniaturas": set()}), [])
+        self.assertEqual(limpeza.filtrar_escolhidos(grupos, {}), grupos)
 
 
 if __name__ == "__main__":
