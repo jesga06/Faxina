@@ -212,6 +212,7 @@ def ativar(telas_sistema=None):
     fontes.listar_tudo = lambda: (list(APPS), [])
     vistos.marcar = lambda apps, erros: (apps, erros)
     limpeza.itens = lambda cat: list(ITENS[cat])
+    limpeza.disponivel = lambda cat: cat in ITENS
     atualizacoes.procurar = _atualizacoes
     novaversao.lembrada, novaversao.esta_na_hora, novaversao.sozinho = lambda: (VERSAO, time.time() - 3600), lambda: False, lambda: True
     espaco.retratar = _retrato

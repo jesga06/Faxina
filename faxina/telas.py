@@ -107,6 +107,8 @@ class Limpeza(Adw.Bin):
         self.janela = janela
         self.tamanhos = {}
         self.caixas, self.valores = {}, {}
+        self.linhas, self.secoes = {}, {}
+        self._ajustando_selecao = False
         tudo = coluna(22)
 
         topo = coluna(6, margin_top=10)
@@ -125,32 +127,25 @@ class Limpeza(Adw.Bin):
         tudo.append(topo)
 
         corpos = {}
-        secoes = {}
-        visiveis = {}
         for nome in limpeza.GRUPOS:
             secao, corpos[nome] = coluna(10), lista()
             secao.append(texto(nome, "secao", xalign=0))
             secao.append(corpos[nome])
             tudo.append(secao)
-            secoes[nome] = secao
-            visiveis[nome] = 0
+            self.secoes[nome] = secao
         for c in limpeza.CATEGORIAS:
             linha = Adw.ActionRow(title=c.nome, subtitle=c.descricao)
             linha.add_prefix(Gtk.Image(icon_name=c.icone, pixel_size=22))
             valor = texto("", "apoio", "numero")
             caixa = Gtk.CheckButton(active=c.marcada, valign=Gtk.Align.CENTER)
-            caixa.connect("toggled", lambda *_: self.somar())
+            caixa.connect("toggled", lambda *_: None if self._ajustando_selecao else self.somar())
             linha.add_suffix(valor)
             linha.add_suffix(caixa)
             linha.set_activatable_widget(caixa)
-            ativa = limpeza.disponivel(c.id)
-            linha.set_visible(ativa)
-            if ativa:
-                visiveis[c.grupo] += 1
             corpos[c.grupo].append(linha)
+            self.linhas[c.id] = linha
             self.caixas[c.id], self.valores[c.id] = caixa, valor
-        for nome, secao in secoes.items():
-            secao.set_visible(visiveis[nome] > 0)
+        self._atualizar_disponibilidade()
 
         pe = coluna(12, halign=Gtk.Align.CENTER)
         self.botao = Gtk.Button(label="Limpar selecionados", css_classes=["principal", "redondo"], halign=Gtk.Align.CENTER,
@@ -171,27 +166,54 @@ class Limpeza(Adw.Bin):
         self.pilha.add_named(cena, "faxina")
         self.set_child(self.pilha)
 
+    def _atualizar_disponibilidade(self, disponiveis=None):
+        visiveis = {nome: 0 for nome in limpeza.GRUPOS}
+        for c in limpeza.CATEGORIAS:
+            ativa = disponiveis[c.id] if disponiveis is not None else limpeza.disponivel(c.id)
+            self.linhas[c.id].set_visible(ativa)
+            if ativa:
+                visiveis[c.grupo] += 1
+            elif self.caixas[c.id].get_active():
+                self.caixas[c.id].set_active(False)
+        for nome, secao in self.secoes.items():
+            secao.set_visible(visiveis[nome] > 0)
+
     def carregar(self, depois=None, falhou=None):
-        def pronto(tamanhos, erro):
+        def ler():
+            tamanhos = limpeza.medir()
+            disponiveis = {c.id: limpeza.disponivel(c.id) for c in limpeza.CATEGORIAS}
+            return tamanhos, disponiveis
+
+        def pronto(resultado, erro):
             if erro:
                 self.resumo.set_label("Não foi possível calcular")
                 self.janela.anotar(erro)
                 if falhou:
                     falhou()
                 return
+            tamanhos, disponiveis = resultado
             self.tamanhos = tamanhos
+            self._ajustando_selecao = True
+            try:
+                self._atualizar_disponibilidade(disponiveis)
+            finally:
+                self._ajustando_selecao = False
             for chave, valor in self.valores.items():
                 valor.set_label(tamanho(tamanhos[chave]))
             self.somar()
             self.janela.telas["visao"].mostrar_limpeza(tamanhos)
             if depois:
                 depois(tamanhos)
-        em_segundo_plano(limpeza.medir, pronto)
+        em_segundo_plano(ler, pronto)
 
     def aplicar_selecao(self, padrao):
-        for c in limpeza.CATEGORIAS:
-            ativo = c.marcada if (padrao and limpeza.disponivel(c.id)) else False
-            self.caixas[c.id].set_active(ativo)
+        self._ajustando_selecao = True
+        try:
+            for c in limpeza.CATEGORIAS:
+                ativo = c.marcada if (padrao and limpeza.disponivel(c.id)) else False
+                self.caixas[c.id].set_active(ativo)
+        finally:
+            self._ajustando_selecao = False
         self.somar()
 
     def escolhidas(self):
@@ -225,8 +247,6 @@ class Limpeza(Adw.Bin):
         grupos = [(c, itens) for c, itens in grupos if itens]
         soma = sum(i.tamanho for _, itens in grupos for i in itens)
         aviso = "Não dá para desfazer."
-        if any(c.id in ("dados_orfaos", "jogos_dados") for c, _ in grupos):
-            aviso = "Itens marcados como Lixeira podem ser restaurados depois. Os demais não têm volta."
         if any(c.id == "cache" for c, _ in grupos):
             aviso += " Feche os outros aplicativos antes de limpar o cache."
         partes = []
