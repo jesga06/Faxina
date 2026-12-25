@@ -24,14 +24,30 @@ Na dúvida, fique com o que já vem marcado. A [lista completa do que cada categ
 
 ![Espaço](imagens/espaco.png)
 
-Mostra para onde foi o seu disco. São quatro abas:
+Mostra para onde foi o seu disco. Quanto maior o bloco, mais espaço ele ocupa. Clique em um para ver o que tem dentro:
+
+![Dentro de Vídeos](imagens/espaco-dentro.png)
+
+A cor diz o que fazer, e ao clicar o Faxina explica o motivo:
+
+- 🟢 **Pode apagar:** é uma cópia idêntica ou o instalador de um programa que você já tem.
+- 🟡 **Confira antes:** é um arquivo seu, sem nada de errado. Só você sabe se ainda quer.
+- 🔴 **Não mexa:** o computador ou os programas precisam dele. Fica travado.
+
+Pode clicar à vontade, olhar não apaga nada. O botão **i** mostra essa explicação na própria tela.
+
+Em **Ver o que é** fica a lista do que pode sair sem fazer falta. Nada vem marcado:
+
+![O que pode sair](imagens/espaco-pode-sair.png)
+
+As outras abas são:
 
 - **Arquivos grandes:** tudo acima de 100 MB.
 - **Pastas:** quanto cada uma ocupa.
 - **Esquecidos em Downloads:** cópias, instaladores já usados e arquivos parados há mais de seis meses.
 - **Repetidos:** fotos, vídeos, músicas e documentos iguais. Compara o conteúdo, então acha a cópia mesmo com outro nome.
 
-O que você apagar aqui vai para a lixeira.
+O Faxina sempre pergunta antes de tirar um arquivo e mostra o nome, o tamanho e a pasta. Ele vai para a lixeira, e o botão **Desfazer** traz de volta na hora.
 
 ![Arquivos repetidos](imagens/repetidos.png)
 
@@ -41,7 +57,7 @@ O que você apagar aqui vai para a lixeira.
 
 Junta as novidades do sistema, do Flatpak e do Snap em um botão só, com as correções de segurança em primeiro lugar. Enquanto atualiza, o computador não entra em suspensão.
 
-A parte **O próprio Faxina** mostra se já saiu uma versão nova dele e instala em um clique. Ele procura uma vez por dia, e dá para desligar.
+A parte **O próprio Faxina** mostra se já saiu uma versão nova dele e instala em um clique. Ele procura quando você abre, no máximo uma vez por hora, e dá para desligar.
 
 ## Privacidade
 
@@ -83,13 +99,33 @@ Para o que ninguém pode recuperar: a foto do documento, o contrato antigo, o HD
 
 ![Aplicativos](imagens/aplicativos.png)
 
-Tudo o que está instalado, venha de onde vier. Na lixeirinha, você remove com backup:
+Tudo o que está instalado, venha de onde vier. Clique em **Aplicativo**, **Atualizado** ou **Tamanho** para mudar a ordem, e de novo para inverter. A data é a da última vez que o programa foi instalado ou atualizado.
+
+Quem chegou há menos de sete dias ganha a etiqueta **Novo**. A conta começa no dia em que o Faxina viu o programa pela primeira vez, e essa lista fica só no seu computador.
+
+Na lixeirinha, você remove com backup:
 
 ![Remover com backup](imagens/remover.png)
 
 Se for uma ferramenta que veio com o sistema, como a loja ou o terminal, o Faxina explica o que vai deixar de funcionar, e o botão só libera depois que você confirmar que entendeu. O que é essencial ele não remove.
 
 Para trazer de volta, use o botão **Backups**, no alto da lista, ou a tela **Histórico**.
+
+### Instalar um arquivo
+
+![Instalar um arquivo](imagens/instalar.png)
+
+Clique em **Instalar um arquivo**, ao lado da busca. Arraste o que você baixou ou escolha na lista de Downloads. Vale para `.deb`, `.rpm`, pacote do Arch, AppImage, Flatpak e Snap, soltos ou dentro de um `.zip`.
+
+Antes de instalar, o Faxina mostra o que entra, o que sai e quanto ocupa:
+
+![Conferir antes de instalar](imagens/instalar-conferir.png)
+
+- **Não dá para confirmar quem fez** aparece na maioria dos arquivos baixados. Não quer dizer que é perigoso, mas o Faxina não consegue garantir. Baixe sempre do site oficial.
+- **Arquivo de outro sistema** não é instalado. Converter um pacote de um sistema para outro é um jeito conhecido de quebrar o computador.
+- **Flatpak e Snap** precisam de uma peça do sistema. Se ela faltar, o Faxina oferece instalar e continua daí. O Snap tem duas exceções: o Linux Mint bloqueia de propósito, e o Arch não tem nos repositórios oficiais. Nesses dois, ele explica e sugere outro caminho.
+- **AppImage** vai para a pasta `AppImages`, na sua pasta pessoal, e entra no menu. Não precisa de senha.
+- **`.run`, `.sh` e `.exe`** não são instalados, e ele explica o motivo.
 
 ## Inicialização
 

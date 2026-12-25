@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Usado no GitHub: publica uma versão 99.0.0 de mentira neste computador e faz o Faxina instalado se atualizar para ela.
-Uso: testar-atualizacao.py deb|rpm|appimage"""
+Uso: testar-atualizacao.py deb|rpm|pacman|appimage"""
 
 import hashlib
 import http.server
@@ -17,7 +17,7 @@ forma, obra = sys.argv[1], tempfile.mkdtemp()
 try:
     os.chmod(obra, 0o755)
     AQUI = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-    sys.path.insert(0, "/usr/share/faxina" if forma in ("deb", "rpm") else AQUI)
+    sys.path.insert(0, "/usr/share/faxina" if forma in ("deb", "rpm", "pacman") else AQUI)
     sys.dont_write_bytecode = True
     from faxina import VERSAO, novaversao  # noqa: E402
 
@@ -75,6 +75,27 @@ try:
             arq.write('#!/bin/sh\nexec "$@"\n')
         os.chmod(f"{obra}/pkexec", 0o755)
         os.environ["PATH"] = obra + ":" + os.environ["PATH"]
+    elif forma == "pacman":
+        raiz = f"{obra}/raiz"
+        os.makedirs(raiz)
+        rodar("tar", "-xf", f"{AQUI}/dist/{nome}", "-C", raiz, "usr")
+        init = f"{raiz}/usr/share/faxina/faxina/__init__.py"
+        with open(init, encoding="utf-8") as arq:
+            texto = arq.read()
+        with open(init, "w", encoding="utf-8") as arq:
+            arq.write(re.sub(rf'(?m)^VERSAO = "{re.escape(VERSAO)}"', 'VERSAO = "99.0.0"', texto))
+        with open(f"{obra}/PKGBUILD", "w", encoding="utf-8") as arq:
+            arq.write('pkgname=faxina\npkgver=99.0.0\npkgrel=1\narch=(any)\noptions=(!strip !debug)\ninstall=faxina.install\npackage() { cp -a "$startdir/raiz/usr" "$pkgdir/"; }\n')
+        with open(f"{obra}/faxina.install", "w", encoding="utf-8") as arq:
+            arq.write("post_remove() {\n  rm -rf /usr/share/faxina\n}\n")
+        rodar("chown", "-R", "nobody", obra)
+        subprocess.run(["runuser", "-u", "nobody", "--", "env", f"HOME={obra}", f"PKGDEST={obra}", "PKGEXT=.pkg.tar.zst", "makepkg", "-d", "--noconfirm"],
+                       cwd=obra, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        rodar("cp", f"{obra}/faxina-99.0.0-1-any.pkg.tar.zst", novo)
+        with open(f"{obra}/pkexec", "w", encoding="utf-8") as arq:
+            arq.write('#!/bin/sh\nexec "$@"\n')
+        os.chmod(f"{obra}/pkexec", 0o755)
+        os.environ["PATH"] = obra + ":" + os.environ["PATH"]
     else:
         atual = f"{obra}/Meu Faxina.AppImage"
         rodar("cp", f"{AQUI}/dist/{nome}", atual)
@@ -111,7 +132,7 @@ try:
             assert arq.read() == conteudo
         ambiente["APPIMAGE_EXTRACT_AND_RUN"] = "1"  # aqui não dá para montar AppImages
     saida = subprocess.run([*comando, "--versao"], env=ambiente, check=True, capture_output=True, text=True).stdout.strip()
-    assert saida == ("Faxina 99.0.0" if forma in ("deb", "rpm") else f"Faxina {VERSAO}"), saida
+    assert saida == ("Faxina 99.0.0" if forma in ("deb", "rpm", "pacman") else f"Faxina {VERSAO}"), saida
     print(f"Do {VERSAO} para o 99.0.0 ({forma}): atualizou e abriu")
 finally:
     shutil.rmtree(obra, ignore_errors=True)

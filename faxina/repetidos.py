@@ -129,10 +129,10 @@ def procurar(base=None, andar=lambda f: None, parar=lambda: False):
     return sorted(achados, key=lambda g: -g.sobra)
 
 
-def apagar(escolhas):
+def apagar(escolhas, voltas=None):
     """`escolhas` é [(grupo, [caminhos])]. Confere de novo antes e nunca apaga a última cópia.
 
-    Devolve (apagados, [mensagens do que ficou]).
+    Devolve (apagados, [mensagens do que ficou]). Em `voltas` entra o que dá para desfazer.
     """
     apagados, ficaram = [], []
     for grupo, caminhos in escolhas:
@@ -151,7 +151,9 @@ def apagar(escolhas):
                     raise Falha("a outra cópia não está mais lá")
                 if resumo(c, True) != modelo:
                     raise Falha("o arquivo mudou depois da busca")
-                espaco.para_lixeira(c)
+                volta = espaco.para_lixeira(c)
+                if voltas is not None and volta:
+                    voltas.append(volta)
                 apagados.append(c)
             except FileNotFoundError:
                 continue

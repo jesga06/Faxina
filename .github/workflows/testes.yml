@@ -49,7 +49,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Ferramentas
-        run: dnf5 install -y -q python3-gobject gtk4 libadwaita glib2 polkit qpdf rpm-build tar >/dev/null
+        run: |
+          # Os servidores do Fedora às vezes não respondem: tenta de novo antes de desistir.
+          for espera in 20 60 120 0; do
+            dnf5 install -y -q python3-gobject gtk4 libadwaita glib2 polkit qpdf rpm-build tar >/dev/null && exit 0
+            sleep "$espera"
+          done
+          exit 1
       - name: Carimbar a versão
         if: inputs.versao != ''
         env:
@@ -66,9 +72,38 @@ jobs:
           path: dist/faxina.rpm
           retention-days: 14
 
+  montar-arch:
+    name: Pacote do Arch
+    runs-on: ubuntu-24.04
+    container: archlinux:latest  # sem número: o Arch só tem a versão de hoje
+    steps:
+      - uses: actions/checkout@v7
+      - name: Ferramentas
+        run: |
+          sed -i 's/^\[options\]/[options]\nDisableSandbox/' /etc/pacman.conf
+          for espera in 20 60 120 0; do
+            pacman -Syu --noconfirm --needed base-devel python-gobject gtk4 libadwaita glib2 polkit qpdf pacman-contrib >/dev/null && exit 0
+            sleep "$espera"
+          done
+          exit 1
+      - name: Carimbar a versão
+        if: inputs.versao != ''
+        env:
+          VERSAO: ${{ inputs.versao }}
+        run: bash ferramentas/carimbar.sh "$VERSAO"
+      - name: Testes da lógica e pacote
+        run: |
+          bash empacotar.sh --so-montar
+          mv dist/faxina-*-any.pkg.tar.zst dist/faxina.pkg.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pacote-arch
+          path: dist/faxina.pkg.tar.zst
+          retention-days: 14
+
   abrir:
     name: Abre no ${{ matrix.nome }} (.${{ matrix.formato }})
-    needs: [montar, montar-rpm]
+    needs: [montar, montar-rpm, montar-arch]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -82,6 +117,8 @@ jobs:
           - { sistema: "linuxmintd/mint22-amd64", nome: "Linux Mint 22", formato: "appimage" }
           - { sistema: "fedora:45", nome: "Fedora 45", formato: "rpm" }
           - { sistema: "fedora:45", nome: "Fedora 45", formato: "appimage" }
+          - { sistema: "archlinux:latest", nome: "Arch", formato: "pacman" }
+          - { sistema: "archlinux:latest", nome: "Arch", formato: "appimage" }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -92,8 +129,15 @@ jobs:
         with:
           name: pacote-rpm
           path: dist/
+      - uses: actions/download-artifact@v8
+        with:
+          name: pacote-arch
+          path: dist/
       - name: Instalar, abrir e passar por todas as telas
-        run: docker run --rm -v "$PWD:/faxina" "${{ matrix.sistema }}" bash /faxina/ferramentas/testar-instalado.sh ${{ matrix.formato }}
+        run: |
+          # Baixar o sistema às vezes falha: tenta de novo antes de desistir.
+          for espera in 15 45 90 0; do docker pull -q "${{ matrix.sistema }}" && break; sleep "$espera"; done
+          docker run --rm -v "$PWD:/faxina" "${{ matrix.sistema }}" bash /faxina/ferramentas/testar-instalado.sh ${{ matrix.formato }}
       - name: Guardar as imagens das telas
         if: always()
         uses: actions/upload-artifact@v7

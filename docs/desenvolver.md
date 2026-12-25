@@ -9,6 +9,7 @@ git clone https://github.com/bezkyn/Faxina.git
 cd Faxina
 sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 qpdf     # Ubuntu/Debian
 sudo dnf5 install python3-gobject gtk4 libadwaita qpdf           # Fedora
+sudo pacman -S python-gobject gtk4 libadwaita qpdf pacman-contrib fakeroot  # Arch
 python3 faxina.py
 ```
 
@@ -27,6 +28,8 @@ A lógica não sabe que existe janela. Isso deixa os testes rápidos e permite r
 | Arquivos | O que fazem |
 |---|---|
 | `fontes.py`, `sobras.py`, `backups.py` | Acham, removem, guardam e restauram aplicativos |
+| `arch.py` | O que é próprio do Arch: pacman, AUR e o jeito de atualizar |
+| `instalador.py` | Reconhece o arquivo baixado, simula e instala |
 | `limpeza.py`, `navegadores.py`, `triturador.py` | O que apaga |
 | `metadados.py` | Lê os dados escondidos e cria a cópia limpa |
 | `espaco.py`, `repetidos.py`, `lentidao.py`, `emuso.py`, `verificacao.py` | O que só olha |
@@ -48,7 +51,7 @@ A lógica não sabe que existe janela. Isso deixa os testes rápidos e permite r
 ## Montar os pacotes
 
 ```bash
-bash empacotar.sh --so-montar          # .deb (Debian/Ubuntu) ou .rpm (Fedora) em dist/
+bash empacotar.sh --so-montar          # .deb (Debian/Ubuntu) , .rpm (Fedora) ou .pkg.tar.zst (Arch) em dist/
 bash ferramentas/montar-appimage.sh    # AppImage em dist/. Precisa de um Ubuntu 24.04
 ```
 
@@ -60,9 +63,9 @@ Trocou ou acrescentou um ícone em `dados/icons`? Rode `bash ferramentas/juntar-
 
 Ninguém publica na mão:
 
-1. Você abre um pull request. O GitHub testa a lógica, monta os pacotes (`.deb`, `.rpm` e AppImage) e abre cada um em um Ubuntu 24.04, um Debian 13, um Linux Mint 22 e um Fedora limpos, passando por todas as telas.
+1. Você abre um pull request. O GitHub testa a lógica, monta os pacotes (`.deb`, `.rpm`, `.pkg.tar.zst` e AppImage) e abre cada um em um Ubuntu 24.04, um Debian 13, um Linux Mint 22, um Fedora e um Arch limpos, passando por todas as telas. No Arch, ele também remove, restaura, limpa e atualiza com o pacman de verdade.
 2. No merge para a `main`, tudo é testado de novo.
-3. Passou? Ele cria a tag e publica o lançamento com o `.deb`, o `.rpm` e o AppImage. Falhou? Nada é publicado.
+3. Passou? Ele cria a tag e publica o lançamento com o `.deb`, o `.rpm`, o pacote do Arch e o AppImage. Falhou? Nada é publicado.
 
 O número sobe sozinho no final: de `0.12.0` para `0.12.1`. Para uma mudança maior, escreva o número que quiser em `faxina/__init__.py`, no mesmo pull request, e ele vale.
 

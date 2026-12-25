@@ -9,12 +9,13 @@ import traceback
 
 from gi.repository import Gio
 
-from . import VERSAO, config, demonstracao, fontes, historico, limpeza, novaversao, repetidos, verificacao
-from .base import Adw, Gdk, GLib, Graphene, Gtk, css, esc, linhas, texto
+from . import CONTRIBUIDORES, IDEALIZADOR, VERSAO, config, demonstracao, fontes, historico, limpeza, novaversao, repetidos, verificacao
+from .base import Adw, Gdk, GLib, Graphene, Gtk, Pango, css, esc, linhas, texto
 from .telas import Aplicativos, Inicializacao, Limpeza, Preferencias, aplicar_tema
+from .tela_espaco import Espaco
 from .tela_historico import Historico
 from .tela_lentidao import Lentidao
-from .telas_inicio import Atualizacoes, Computador, Espaco, VisaoGeral
+from .telas_inicio import Atualizacoes, Computador, VisaoGeral
 from .tela_privacidade import Privacidade
 from .tela_triturador import Triturador
 from .telas_sistema import Processos, Repositorios, Servicos
@@ -80,10 +81,19 @@ class Janela(Adw.ApplicationWindow):
         topo = Adw.HeaderBar()
         self.titulo = Adw.WindowTitle(title="Visão geral")
         topo.set_title_widget(self.titulo)
+        self.volta = Gtk.Button(visible=False, css_classes=["flat"])
+        nome = Gtk.Box(spacing=6)
+        nome.append(Gtk.Image(icon_name="ph-caret-left-symbolic", pixel_size=16))
+        self.volta_nome = texto("", ellipsize=Pango.EllipsizeMode.END, max_width_chars=14)
+        nome.append(self.volta_nome)
+        self.volta.set_child(nome)
+        self.volta.connect("clicked", lambda *_: self.voltar())
+        topo.pack_start(self.volta)
         self.girando = Gtk.Spinner()
         topo.pack_start(self.girando)
         direita.add_top_bar(topo)
         self.pilha = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
+        self.pilha.set_hhomogeneous(False)  # senão a tela mais larga alarga todas
         self.telas = {}
         for chave, classe in (("visao", VisaoGeral), ("limpeza", Limpeza), ("espaco", Espaco), ("atualizacoes", Atualizacoes),
                               ("privacidade", Privacidade), ("apps", Aplicativos), ("inicio", Inicializacao), ("processos", Processos),
@@ -100,6 +110,11 @@ class Janela(Adw.ApplicationWindow):
         estreita.connect("apply", lambda *_: self.estreitar(True))
         estreita.connect("unapply", lambda *_: self.estreitar(False))
         self.add_breakpoint(estreita)
+        # Só um desses vale por vez, e o último ganha: o menor também precisa estreitar.
+        apertada = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 540px"))
+        apertada.connect("apply", lambda *_: (self.estreitar(True), self.telas["apps"].apertar(True)))
+        apertada.connect("unapply", lambda *_: (self.estreitar(False), self.telas["apps"].apertar(False)))
+        self.add_breakpoint(apertada)
 
         self.menu.select_row(self.menu.get_row_at_index(0))
         self.recarregar()
@@ -134,6 +149,8 @@ class Janela(Adw.ApplicationWindow):
         if linha is self.cabeca:
             self.mostrar_avancado(not self.avancadas[0].get_visible())
         else:
+            if linha.chave in ("espaco", "apps") and not self.alterando:
+                self.telas[linha.chave].ao_inicio()
             self.dividida.set_show_content(True)
 
     def estreitar(self, sim):
@@ -147,9 +164,22 @@ class Janela(Adw.ApplicationWindow):
             if linha is self.cabeca:
                 continue
             linha.imagem.set_from_icon_name(f"ph-{linha.icone}{'-fill' if linha is escolhida else '-duotone'}-symbolic")
+        if escolhida.chave != "espaco" or self.telas["espaco"].trilha:
+            self.telas["espaco"].ao_inicio()
+        if not self.alterando:
+            self.telas["apps"].ao_inicio()
         self.pilha.set_visible_child_name(escolhida.chave)
         self.titulo.set_title(escolhida.nome)
         self.conteudo.set_title(escolhida.nome)
+
+    def subtela(self, nome, de_onde="", voltar=None):
+        """Troca o título e mostra o botão de voltar. Sem nome, desfaz."""
+        self.volta.set_visible(bool(nome))
+        self.volta_nome.set_label(de_onde)
+        self.volta.set_tooltip_text(f"Voltar para {de_onde}" if nome else "")
+        self.voltar = voltar or (lambda: None)
+        escolhida = self.menu.get_selected_row()
+        self.titulo.set_title(nome or (escolhida.nome if escolhida else ""))
 
     def abrir(self, chave):
         for linha in linhas(self.menu):
@@ -186,13 +216,18 @@ class Janela(Adw.ApplicationWindow):
         self.esperar(sim)
 
     def ao_fechar(self, *_):
-        """Fechar no meio poderia interromper o apt pela metade."""
+        """Fechar no meio poderia interromper a instalação pela metade."""
         if self.alterando:
             self.avisar("Espere terminar antes de fechar")
         return self.alterando
 
-    def avisar(self, mensagem):
-        self.avisos.add_toast(Adw.Toast(title=esc(mensagem)))
+    def avisar(self, mensagem, acao="", fazer=None):
+        aviso = Adw.Toast(title=esc(mensagem))
+        if acao:
+            aviso.set_button_label(acao)
+            aviso.set_timeout(12)  # tempo de ler e decidir
+            aviso.connect("button-clicked", lambda *_: fazer())
+        self.avisos.add_toast(aviso)
 
     def registrar(self, tipo, titulo, detalhe="", itens=(), backup=""):
         """Guarda no histórico o que acabou de ser feito."""
@@ -239,7 +274,7 @@ class Aplicativo(Adw.Application):
     __gtype_name__ = "FaxinaAplicativo"
 
     def __init__(self, autoteste=False, inicial=""):
-        super().__init__(application_id=ID + ("Teste" if autoteste else ""))
+        super().__init__(application_id=ID + ("Teste" if autoteste else ""), flags=Gio.ApplicationFlags.HANDLES_OPEN)
         self.autoteste, self.inicial = autoteste, inicial
         self.falhou = self.terminou = False
         self.reabrir = False  # acabou de se atualizar
@@ -298,6 +333,14 @@ class Aplicativo(Adw.Application):
             janela.avisos.add_toast(aviso)
             GLib.timeout_add(1500, self.passo, janela)
 
+    def do_open(self, arquivos, _n, _dica):
+        """Dois cliques em um pacote, ou `faxina arquivo.deb`."""
+        self.do_activate()
+        caminho = arquivos[0].get_path() if arquivos else ""
+        if caminho and not self.falhou and (janela := self.get_active_window()):
+            janela.abrir("apps")
+            janela.telas["apps"].abrir_instalar(caminho)
+
     def passo(self, janela):
         """Um erro no teste precisa encerrar o programa, e não deixar a janela aberta esperando."""
         try:
@@ -352,8 +395,20 @@ class Aplicativo(Adw.Application):
             # Um grupo inventado confere a aparência dos repetidos sem ler os arquivos da pessoa.
             for dialogo in reversed(self.abertos):
                 dialogo.force_close()
-            self.atual = "repetidos"
+            self.atual = "instalar"
+            janela.abrir("apps")
+            janela.telas["apps"].abrir_instalar()
+            return GLib.SOURCE_CONTINUE
+        if proximo is None and self.atual == "instalar":
+            self.atual = "dentro"
+            janela.telas["apps"].instalar.explicar("Exemplo", "Só para o teste")
             janela.abrir("espaco")
+            janela.telas["espaco"].entrar("Outros arquivos seus", 0)
+            return GLib.SOURCE_CONTINUE
+        if proximo is None and self.atual == "dentro":
+            self.atual = "repetidos"
+            janela.telas["espaco"].abrir_sair()
+            janela.telas["espaco"].ao_inicio()
             janela.telas["espaco"].trocar("repetidos")
             janela.telas["espaco"].repetidos.mostrar(
                 [repetidos.Grupo(3 * 10**6, [repetidos.Copia("/exemplo/a.jpg", 0), repetidos.Copia("/exemplo/b.jpg", 0)])], None)
@@ -424,14 +479,17 @@ class Aplicativo(Adw.Application):
             janela.close()
 
     def ao_sobre(self, *_):
-        Adw.AboutDialog(
+        sobre = Adw.AboutDialog(
             application_name="Faxina", application_icon=ID, version=VERSAO,
             comments="Cuida do computador: limpeza, espaço, atualizações, aplicativos e privacidade.\n\n"
                      "Inspirado no Stacer, no CCleaner e no PrivaZer. Ícones Phosphor (MIT).",
             license_type=Gtk.License.MIT_X11,
             website="https://github.com/bezkyn/Faxina", issue_url="https://github.com/bezkyn/Faxina/issues",
-            developer_name="Juscelino", copyright="© 2026 Juscelino",
-        ).present(self.get_active_window())
+            developer_name=IDEALIZADOR, copyright=f"© 2026 {IDEALIZADOR}",
+        )
+        sobre.add_credit_section("Idealizado por", [f"@{IDEALIZADOR} https://github.com/{IDEALIZADOR}"])
+        sobre.add_credit_section("Contribuíram", [f"@{quem} ({o_que}) https://github.com/{quem}" for quem, o_que in CONTRIBUIDORES])
+        sobre.present(self.get_active_window())
 
 
 def principal():

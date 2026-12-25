@@ -1,24 +1,19 @@
 # SPDX-License-Identifier: MIT
-"""Visão geral, Espaço, Atualizações e Este computador."""
+"""Visão geral, Atualizações e Este computador."""
 
-import os
 import shutil
 import subprocess
 import time
 
-from . import atualizacoes, espaco, fontes, historico, limpeza, sistema, verificacao
-from .base import Adw, Barra, Gio, GLib, Gtk, coluna, em_segundo_plano, esc, linhas, lista, pagina, texto
+from . import atualizacoes, fontes, historico, limpeza, sistema, verificacao
+from .base import Adw, Barra, GLib, Gtk, coluna, em_segundo_plano, esc, linhas, lista, pagina, texto
 from .tela_lentidao import Lentidao
 from .tela_novaversao import NovaVersao
-from .tela_repetidos import Repetidos
-from .telas import icone_app, pilulas, tamanho
+from .telas import icone_app, tamanho
 
 ICONES = {verificacao.BOM: ("ph-check-circle-fill-symbolic", "bom"), verificacao.ATENCAO: ("ph-warning-fill-symbolic", "atencao"),
           verificacao.INFO: ("ph-info-symbolic", "info"), verificacao.ESPERA: ("ph-info-symbolic", "apoio")}
 ORDEM = {verificacao.ATENCAO: 0, verificacao.ESPERA: 1, verificacao.INFO: 2, verificacao.BOM: 3}
-CORES = {"Vídeos": "#62a0ea", "Imagens": "#f08cc0", "Músicas": "#33d17a", "Downloads": "#ff9f43",
-         "Outros arquivos seus": "#9a9aa2", "Sistema e aplicativos": "#c9a0e8"}
-
 
 def reiniciar(janela):
     if shutil.which("gnome-session-quit"):
@@ -230,135 +225,6 @@ class Computador(Adw.Bin):
         self.ligado.set_label(d["ligado"])
         self.recebendo(d["recebendo"], d["recebido"])
         self.enviando(d["enviando"], d["enviado"])
-
-
-class Espaco(Adw.Bin):
-    __gtype_name__ = "FaxinaEspaco"
-
-    def __init__(self, janela):
-        super().__init__()
-        self.janela, self.lendo, self.retrato, self.quando, self.aba = janela, False, None, 0, "grandes"
-        tudo = coluna(20)
-        cartao = coluna(14, css_classes=["cartao"])
-        self.titulo = texto("Calculando…", "chamada", xalign=0, wrap=True)
-        cartao.append(self.titulo)
-        self.barra = Barra(26, 3)
-        cartao.append(self.barra)
-        self.legenda = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=16, row_spacing=6, max_children_per_line=3,
-                                   min_children_per_line=1, homogeneous=False)
-        cartao.append(self.legenda)
-        tudo.append(cartao)
-        self.filtros = pilulas([("Arquivos grandes", "grandes"), ("Pastas", "pastas"), ("Esquecidos em Downloads", "esquecidos"),
-                             ("Repetidos", "repetidos")], self.trocar)
-        tudo.append(self.filtros)
-        self.repetidos = Repetidos(janela)
-        self.repetidos.set_visible(False)
-        tudo.append(self.repetidos)
-        self.lista = lista()
-        self.estado = texto("Olhando as suas pastas…", "apoio", margin_top=20, wrap=True, justify=Gtk.Justification.CENTER)
-        tudo.append(self.lista)
-        tudo.append(self.estado)
-        tudo.append(texto("O que você apagar daqui vai para a lixeira. O espaço volta quando ela for esvaziada.", "apoio", "menor",
-                          wrap=True, justify=Gtk.Justification.CENTER))
-        self.set_child(pagina(tudo, 716))
-        self.lista.set_visible(False)
-        self.connect("map", lambda *_: self.carregar() if not self.retrato or time.monotonic() - self.quando > 120 else None)
-
-    def trocar(self, aba):
-        self.aba = aba
-        self.mostrar_lista()
-
-    def carregar(self):
-        if self.lendo:
-            return
-        self.lendo = True
-
-        def pronto(retrato, erro):
-            self.lendo = False
-            if erro:
-                self.janela.anotar(erro)
-                self.titulo.set_label("Não deu para calcular")
-                self.estado.set_label("Tente de novo daqui a pouco.")
-                return
-            self.retrato, self.quando = retrato, time.monotonic()
-            self.mostrar()
-        em_segundo_plano(espaco.retratar, pronto)
-
-    def mostrar(self):
-        r = self.retrato
-        self.titulo.set_label(f"{tamanho(r.total - r.livre)} usados, {tamanho(r.livre)} livres")
-        partes = [(nome, n) for nome, n in r.partes if n >= 10**6]
-        self.barra.definir([(CORES[nome], n / r.total) for nome, n in partes] + [(None, r.livre / r.total)])
-        self.legenda.remove_all()
-        for nome, n in partes:
-            item = Gtk.Box(spacing=8)
-            item.append(Barra(12, 0, [(CORES[nome], 1)], 12))
-            item.append(texto(nome))
-            item.append(texto(tamanho(n), "apoio", "numero"))
-            self.legenda.append(Gtk.FlowBoxChild(child=item, focusable=False))
-        self.mostrar_lista()
-
-    def mostrar_lista(self):
-        nos_repetidos = self.aba == "repetidos"
-        self.repetidos.set_visible(nos_repetidos)
-        if nos_repetidos:
-            self.lista.set_visible(False)
-            self.estado.set_visible(False)
-            return
-        if not self.retrato:
-            self.estado.set_visible(True)
-            return
-        self.lista.remove_all()
-        if self.aba == "pastas":
-            for nome, caminho, n in self.retrato.pastas:
-                self.lista.append(self.criar(nome, limpeza.curto(caminho) if caminho else "Configurações e arquivos internos. Não mexa por aqui", n, caminho, None))
-        else:
-            for a in getattr(self.retrato, self.aba):
-                self.lista.append(self.criar(os.path.basename(a.caminho), a.detalhe, a.tamanho, a.caminho, a))
-        vazio = self.lista.get_row_at_index(0) is None
-        self.lista.set_visible(not vazio)
-        self.estado.set_visible(vazio)
-        self.estado.set_label("Nenhum arquivo com mais de 100 MB nas suas pastas." if self.aba == "grandes"
-                              else "Nada esquecido em Downloads. Muito bem!")
-
-    def criar(self, nome, detalhe, n, caminho, arquivo):
-        linha = Adw.ActionRow(title=esc(nome), subtitle=esc(detalhe))
-        linha.add_suffix(texto(tamanho(n), "forte", "numero"))
-        if caminho:
-            abrir = Gtk.Button(icon_name="ph-folder-open-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Abrir a pasta")
-            abrir.connect("clicked", lambda *_: self.abrir(caminho, arquivo is not None))
-            linha.add_suffix(abrir)
-        if arquivo:
-            apagar = Gtk.Button(icon_name="ph-trash-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
-                                tooltip_text="Mandar para a lixeira")
-            apagar.connect("clicked", lambda *_: self.pedir(arquivo))
-            linha.add_suffix(apagar)
-        return linha
-
-    def abrir(self, caminho, dentro):
-        janelinha = Gtk.FileLauncher(file=Gio.File.new_for_path(caminho))
-        (janelinha.open_containing_folder if dentro else janelinha.launch)(self.janela, None, None)
-
-    def pedir(self, a):
-        self.janela.perguntar("Mandar para a lixeira?", f"{limpeza.curto(a.caminho)}\n{tamanho(a.tamanho)}", "Mandar para a lixeira",
-                              lambda: self.apagar(a))
-
-    def apagar(self, a):
-        self.janela.esperar(True)
-
-        def pronto(_resultado, erro):
-            self.janela.esperar(False)
-            if erro:
-                self.janela.mostrar_erro("O arquivo não foi apagado", str(erro))
-                return
-            for grupo in (self.retrato.grandes, self.retrato.esquecidos):
-                grupo[:] = [x for x in grupo if x.caminho != a.caminho]
-            self.mostrar_lista()
-            self.janela.avisar(f"{os.path.basename(a.caminho)} foi para a lixeira")
-            self.janela.registrar(historico.LIXEIRA, f"Mandou {os.path.basename(a.caminho)} para a lixeira",
-                                  f"{tamanho(a.tamanho)} · Estava em {limpeza.curto(os.path.dirname(a.caminho))}")
-            self.janela.telas["limpeza"].carregar()
-        em_segundo_plano(lambda: espaco.para_lixeira(a.caminho), pronto)
 
 
 class Atualizacoes(Adw.Bin):

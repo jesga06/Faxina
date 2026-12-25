@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MIT
 """Dados de exemplo para as fotos de divulgação. Nada aqui vem do computador da pessoa."""
 
+import os
 import time
 
-from . import (VERSAO, atualizacoes, backups, config, emuso, espaco, fontes, historico, inicio, lentidao, limpeza, metadados, navegadores, novaversao, processos, repetidos, repositorios,
-               servicos, sistema, sobras, triturador, verificacao)
+from . import (VERSAO, atualizacoes, backups, config, emuso, espaco, fontes, historico, inicio, instalador, lentidao, limpeza, mapa, metadados, navegadores, novaversao, processos, repetidos, repositorios,
+               servicos, sistema, sobras, triturador, verificacao, vistos)
 from .fontes import APPIMAGE, DEB, FLATPAK, LOCAL, SNAP, App
 
 MB, GB = 10**6, 10**9
@@ -61,6 +62,38 @@ def _retrato():
         [a(CASA + "/Vídeos/Férias na praia.mp4", 8400 * MB, "~/Vídeos"), a(CASA + "/Downloads/linux.iso", 3600 * MB, "~/Downloads"),
          a(CASA + "/Vídeos/Aniversário.mov", 3100 * MB, "~/Vídeos"), a(CASA + "/Downloads/fotos-celular.zip", 2200 * MB, "~/Downloads"),
          a(CASA + "/Vídeos/Show de fim de ano.mp4", 1400 * MB, "~/Vídeos")], [])
+
+
+def _item(pasta, nome, n, aviso=mapa.CONFIRA, motivo="", meses=5):
+    caminho = f"{CASA}/{pasta}/{nome}"
+    e_pasta = "." not in nome
+    if not motivo:
+        motivo = mapa.avaliar(caminho, e_pasta)[1]
+    return mapa.Item(nome, caminho, n, e_pasta, aviso, motivo, time.time() - meses * 31 * 86400)
+
+
+def _que_podem_sair(_certezas=None):
+    ja_tem = "É o instalador de um programa que você já tem. Se precisar de novo, é só baixar."
+    return [_item("Vídeos", "Férias na praia (cópia).mp4", 8400 * MB, mapa.PODE, "É igualzinho a “Férias na praia.mp4”, que continua na mesma pasta."),
+            _item("Downloads", "blender.deb", 620 * MB, mapa.PODE, ja_tem), _item("Downloads", "gimp.deb", 480 * MB, mapa.PODE, ja_tem),
+            _item("Downloads", "krita.deb", 430 * MB, mapa.PODE, ja_tem)]
+
+
+def _parte(nome, total, _certezas=None):
+    if nome == mapa.SISTEMA:
+        apps = "Apagar por aqui quebraria os programas. Para tirar um deles, use a tela Aplicativos, que faz backup antes."
+        return [mapa.Item(n, "", t, True, mapa.NAO, m, destino=d) for n, t, m, d in (
+            ("Sistema e programas", 21 * GB, "É o próprio Linux e as peças que os programas usam. Sem isso, o computador não liga.", "apps"),
+            ("Aplicativos Flatpak", 12 * GB, apps, "apps"), ("Outras partes do sistema", 5 * GB, "Registros, bancos de dados e arquivos que o sistema mantém "
+             "sozinho. O que dá para limpar com segurança aparece na tela Limpeza.", "limpeza"),
+            ("Memória de reserva", 4 * GB, "O computador usa este espaço quando a memória enche.", ""), ("Programas instalados à parte", 2 * GB, apps, "apps"))]
+    if nome == "Vídeos":
+        return [_item(nome, "Filmes", 14200 * MB), _item(nome, "Férias na praia.mp4", 8400 * MB, meses=6), _que_podem_sair()[0], _item(nome, "Gravações de tela", 7800 * MB),
+                mapa.Item("Itens menores", f"{CASA}/{nome}", 4700 * MB, True, mapa.CONFIRA, "São 37 itens pequenos somados. Abra a pasta para ver um por um."),
+                _item(nome, "Aniversário.mov", 3100 * MB), _item(nome, "Show de fim de ano.mp4", 1400 * MB)]
+    if nome == "Downloads":
+        return [_item(nome, "linux.iso", 3600 * MB), _item(nome, "fotos-celular.zip", 2200 * MB), *_que_podem_sair()[1:], _item(nome, "Trabalho", 900 * MB)]
+    return [_item(nome, "Família", total // 2), _item(nome, "Antigos", total // 3), _item(nome, "Diversos", total // 6)]
 
 
 def _navegadores():
@@ -126,6 +159,18 @@ def grupos_repetidos():
                                      c(CASA + "/Downloads/Praia.jpg", agora - 6 * 10**7)])]
 
 
+def _em_downloads():
+    d = CASA + "/Downloads/"
+    return [(d + "estudio-de-som.zip", "Tem um instalador dentro", instalador.VER), (d + "Player-x86_64.AppImage", "AppImage. Funciona em qualquer Linux", instalador.VER),
+            (d + "editor-3.2.rpm", "Feito para Fedora e parecidos. Não serve neste computador", instalador.POR_QUE)]
+
+
+def para_instalar():
+    a = instalador.Arquivo(CASA + "/Downloads/estudio-de-som_3.4_amd64.deb", fontes.DEB, "Estúdio de Som", "estudio-de-som", "3.4", "Gravar e editar músicas",
+                           "https://exemplo.org", "amd64", 52 * MB, 148 * MB, veio_de=CASA + "/Downloads/estudio-de-som.zip")
+    return a, instalador.Plano(["estudio-de-som", "libsndfile1", "libflac12", "libmp3lame0"])
+
+
 def lentidao_exemplo():
     grupos = [processos.Grupo("Blender", "Blender", "blender", [(0, 0)], 1240 * MB, {}, .62), processos.Grupo("Firefox", "Firefox", "firefox", [(0, 0)], 6200 * MB, {}, .06)]
     return lentidao.avaliar(lentidao.Leitura(.7, grupos, (int(9.2 * 1024**3), int(15.5 * 1024**3)), (0, 0), (96 * GB, 240 * GB), 0, False, 8, 0))
@@ -158,11 +203,21 @@ SOBRAS = [sobras.Sobra("Configurações", "~/.config/vlc", 180_000), sobras.Sobr
 def ativar(telas_sistema=None):
     """Troca as leituras do computador por exemplos, só neste processo."""
     v = verificacao
+    for i, app in enumerate(APPS):
+        app.instalado_em = time.time() - (i * 37 % 11 + 1) * 5 * 86400
+        app.novo_desde = app.instalado_em = time.time() - 2 * 86400 if app.nome in ("Blender", "Krita") else app.instalado_em
+        app.novo_desde *= app.nome in ("Blender", "Krita")
     fontes.listar_tudo = lambda: (list(APPS), [])
+    vistos.marcar = lambda apps, erros: (apps, erros)
     limpeza.itens = lambda cat: list(ITENS[cat])
     atualizacoes.procurar = _atualizacoes
     novaversao.lembrada, novaversao.esta_na_hora, novaversao.sozinho = lambda: (VERSAO, time.time() - 3600), lambda: False, lambda: True
     espaco.retratar = _retrato
+    mapa.abrir_parte, mapa.pode_sair = _parte, _que_podem_sair
+    mapa.olhar = lambda caminho, *_: _parte(os.path.basename(caminho), 6 * GB)
+    instalador.em_downloads = _em_downloads
+    mapa.guardar, mapa.lembrar = lambda _retrato: None, lambda: None
+    repetidos.procurar = lambda *_, **__: grupos_repetidos()
     navegadores.listar, navegadores.aberto = _navegadores, lambda nav: nav.nome == "Firefox"
     config.cookies_mantidos = lambda: ["google.com", "github.com"]
     navegadores.sites_com_cookies = lambda _navs: [("google.com", 412), ("youtube.com", 230), ("github.com", 96), ("wikipedia.org", 54), ("uol.com.br", 31), ("anuncios.example", 0)]

@@ -10,6 +10,23 @@ from .fontes import aparece_no_menu, ler_desktop
 
 CHAVE = "X-GNOME-Autostart-enabled"
 
+NOTIFICACOES = ("Notificações", "Mostra os avisos no canto da tela", "Os avisos que aparecem no canto da tela param de aparecer.")
+SENHA = ("Pedidos de senha", "Abre a janela de senha quando algo precisa de permissão", "Nada que precise de senha vai funcionar, nem a limpeza do sistema pelo Faxina.")
+# Peças da área de trabalho: (nome, o que faz, o que a pessoa perde). Estas perguntam antes de desligar.
+PECAS = {
+    "xfsettingsd.desktop": ("Aparência e teclado", "Aplica o tema, o teclado, o mouse e o monitor que você escolheu",
+                            "O tema, o teclado, o mouse e o monitor podem voltar ao padrão quando você entrar de novo."),
+    "xfce4-notifyd.desktop": NOTIFICACOES,
+    "mate-notification-daemon.desktop": NOTIFICACOES,
+    "xfce4-power-manager.desktop": ("Bateria e energia", "Avisa da bateria e cuida do brilho da tela",
+                                    "O computador para de avisar que a bateria está acabando, e o brilho deixa de se ajustar sozinho."),
+    "pulseaudio.desktop": ("Som", "Faz o som funcionar", "O computador pode ficar sem som."),
+    "nm-applet.desktop": ("Ícone da rede", "Mostra o Wi-Fi e a internet na barra", "Some o ícone do Wi-Fi da barra. A conexão que já existe continua."),
+    "polkit-gnome-authentication-agent-1.desktop": SENHA,
+    "xfce-polkit.desktop": SENHA,
+    "polkit-mate-authentication-agent-1.desktop": SENHA,
+}
+
 
 @dataclass
 class Item:
@@ -18,6 +35,7 @@ class Item:
     nome: str
     descricao: str
     ativo: bool
+    perde: str = ""  # o que deixa de funcionar, se for uma peça da área de trabalho
 
 
 def pasta_usuario():
@@ -36,7 +54,8 @@ def listar(usuario=None, sistema="/etc/xdg/autostart"):
             # Hidden aqui significa desligado, então não esconde o item da lista.
             if aparece_no_menu({**d, "Hidden": ""}):
                 arq = os.path.basename(caminho)
-                itens[arq] = Item(arq, caminho, d["Name"], d["Comment"], ligado(d))
+                nome, descricao, perde = PECAS.get(arq, (d["Name"], d["Comment"], ""))
+                itens[arq] = Item(arq, caminho, nome, descricao, ligado(d), perde)
             else:
                 itens.pop(os.path.basename(caminho), None)
     return sorted(itens.values(), key=lambda i: i.nome.casefold())

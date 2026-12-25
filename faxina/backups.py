@@ -12,8 +12,8 @@ import time
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from . import fontes
-from .fontes import APPIMAGE, DEB, FLATPAK, LOCAL, RPM, SNAP, App, Cancelado, Falha, resumo_erro, rodar
+from . import arch, fontes
+from .fontes import APPIMAGE, DEB, FLATPAK, LOCAL, PACMAN, RPM, SNAP, App, Cancelado, Falha, resumo_erro, rodar
 from .sobras import CACHE, SERVICO
 
 MANIFESTO = "manifesto.json"
@@ -224,6 +224,9 @@ def criar(app, outros=(), apagar_dados=False, sobras=()):
         elif app.tipo == RPM:
             conferir_espaco(parcial, app.tamanho)
             dados = criar_rpm(app, list(outros), parcial)
+        elif app.tipo == PACMAN:
+            conferir_espaco(parcial, app.tamanho)
+            dados = arch.guardar(app, list(outros), parcial)
         elif app.tipo == FLATPAK:
             dados = criar_flatpak(app, parcial, apagar_dados)
         elif app.tipo == SNAP:
@@ -332,6 +335,12 @@ def reinstalar(backup, elevar):
         if not rpms:
             raise Falha("O backup não tem nenhum pacote .rpm para reinstalar.")
         executar([*elevar, "/bin/sh", "-c", INSTALAR_RPM, "faxina", *rpms], True)
+    elif app.tipo == PACMAN:
+        pacotes = [os.path.join(backup.pasta, n) for n in dados["somas"] if arch.FIM_DE_PACOTE.search(n) and not n.endswith(".sig")]
+        if not pacotes:
+            raise Falha("O backup não tem nenhum pacote para reinstalar.")
+        autos = " ".join(x for x in dados["automaticos"] if arch.NOME.fullmatch(x))
+        executar([*elevar, "/bin/sh", "-c", arch.INSTALAR, "faxina", autos, *pacotes], True)
     elif app.tipo == FLATPAK:
         executar(["flatpak", "install", "-y", "--noninteractive", escopo_flatpak(app.escopo), dados["origem"], dados["ref"]], False)
     elif app.tipo == SNAP:

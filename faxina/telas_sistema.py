@@ -224,7 +224,7 @@ class Servicos(ListaDeChaves):
     ler, alternar = staticmethod(servicos.listar), staticmethod(servicos.alternar)
 
     def passa(self, s):
-        return self.filtro is None or (s.rodando if self.filtro == "rodando" else not s.ativado)
+        return self.filtro is None or (s.rodando if self.filtro == "rodando" else not s.ativado and not s.rodando)
 
     def procuravel(self, s):
         return f"{s.nome} {s.para_que} {s.descricao} {s.id}".casefold()

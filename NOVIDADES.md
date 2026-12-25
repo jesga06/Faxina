@@ -2,6 +2,53 @@
 
 O que mudou em cada versão, contado para quem usa.
 
+## 0.20.0
+
+Duas novidades grandes: dá para **instalar** programas pelo Faxina, e ele chegou ao **Arch**! 🎉
+
+### Instalar um arquivo
+
+- Baixou um programa e não sabe o que fazer com ele? Em **Aplicativos**, clique em **Instalar um arquivo**. Funciona com `.deb`, `.rpm`, pacote do Arch, AppImage, Flatpak e Snap.
+- **Falta o Flatpak ou o Snap no computador?** Ele oferece instalar e continua de onde parou, sem terminal.
+- **Pode estar dentro de um `.zip`.** Ele abre, acha o instalador e já marca o melhor para o seu computador.
+- **Você vê tudo antes.** O que entra, o que sai, quanto ocupa e se dá para confirmar quem fez. Se fosse tirar algo essencial do sistema, ele bloqueia.
+- **É de outro sistema?** Ele explica por que não serve e diz qual arquivo procurar.
+- AppImage vai para uma pasta só dele e aparece no menu, com nome e ícone.
+- A tela já mostra o que você tem em Downloads. E dá para abrir um pacote com o Faxina clicando nele com o botão direito.
+
+### Arch
+
+- Vê, remove com backup, limpa e atualiza os programas do Arch e dos derivados dele, como o EndeavourOS.
+- **AUR também.** O que você instalou por lá aparece marcado, sai com backup e volta. Atualizar continua com o yay ou o paru.
+- **Do jeito que o Arch pede.** A atualização é sempre completa, e procurar novidades não mexe na lista do sistema.
+- **Backup de qualquer versão.** Se o pacote não estiver mais guardado, ele busca no arquivo histórico do Arch.
+- Depois de atualizar o kernel, a Visão geral avisa que é hora de reiniciar.
+- **Mais cuidado com o Xfce.** O Faxina explica o que você perde ao remover ou desligar uma peça da área de trabalho, e pergunta antes.
+- Tem um pacote só para ele, o `faxina.pkg.tar.zst`, que também se atualiza pelo próprio Faxina.
+
+## 0.19.0
+
+- **Mapa do disco.** A tela **Espaço** agora mostra o computador em blocos: quanto maior o bloco, mais espaço ele ocupa. Clique em um e veja o que tem dentro.
+- **Cores que dizem o que fazer.** Verde é **Pode apagar**, amarelo é **Confira antes** e vermelho é **Não mexa**. O botão **i** explica cada uma, e ao clicar em um bloco o Faxina conta o porquê.
+- **O que pode sair.** Uma lista só com cópias idênticas e instaladores de programas que você já tem. Nada vem marcado, quem escolhe é você.
+- **Desfazer.** Mandou para a lixeira e se arrependeu? O botão aparece na hora e traz o arquivo de volta para o lugar.
+- **Nada sai sem confirmar.** Antes de tirar qualquer arquivo, o Faxina mostra o nome, o tamanho e a pasta, e confere tudo de novo. O que está em vermelho é travado.
+- A tela já abre com o último resultado e se atualiza sozinha.
+
+## 0.18.0
+
+- **Coloque os aplicativos em ordem.** Clique em Aplicativo, Atualizado ou Tamanho, no alto da lista. Ficou fácil achar o que ocupa mais espaço. Quem trouxe foi o [@jesga06](https://github.com/jesga06), de novo. Valeu demais!
+- **Etiqueta Novo.** Quem chegou nos últimos sete dias aparece marcado na lista.
+- **AppImage no menu.** Em **Atualizações**, ligue **Mostrar no menu de aplicativos** e abra o Faxina como qualquer outro programa.
+- Nomes com acento ficam no lugar certo da lista, e a busca acha a Câmera mesmo se você digitar "camera".
+- Na janela bem estreita, as telas não aparecem mais cortadas do lado direito.
+- O aviso ao remover o atualizador e a janela de aparência do Zorin agora diz o que eles fazem.
+
+## 0.17.0
+
+- **Créditos de quem faz.** Em **Sobre o Faxina**, Créditos, agora aparecem o [@bezkyn](https://github.com/bezkyn), que idealizou o projeto, e quem contribuiu. O primeiro é o [@jesga06](https://github.com/jesga06), que trouxe o Fedora.
+- **Versão nova aparece mais rápido.** O Faxina procura quando você abre, no máximo uma vez por hora. Antes era uma vez por dia.
+
 ## 0.16.0
 
 O Faxina chegou ao **Fedora**! 🎉 Quem trouxe foi o [Jessé (@jesga06)](https://github.com/jesga06). Muito obrigado!

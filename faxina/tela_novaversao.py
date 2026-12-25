@@ -4,7 +4,7 @@
 import threading
 import time
 
-from . import VERSAO, config, fontes, historico, novaversao, verificacao
+from . import VERSAO, appimage, config, fontes, historico, novaversao, verificacao
 from .base import Adw, GLib, Gtk, em_segundo_plano, esc, lista, texto
 
 
@@ -29,10 +29,15 @@ class NovaVersao(Gtk.Box):
         self.botao.connect("clicked", lambda *_: self.agir())
         self.linha.add_suffix(self.botao)
         corpo.append(self.linha)
-        self.chave = Adw.SwitchRow(title="Procurar sozinho", subtitle="Uma vez por dia, quando você abre o Faxina. Ele só avisa, e quem decide instalar é você.",
+        self.chave = Adw.SwitchRow(title="Procurar sozinho", subtitle="Quando você abre o Faxina, no máximo uma vez por hora. Ele só avisa, e quem decide instalar é você.",
                                    active=novaversao.sozinho())
         self.chave.connect("notify::active", self.guardar)
         corpo.append(self.chave)
+        if appimage.caminho():
+            self.menu = Adw.SwitchRow(title="Mostrar no menu de aplicativos", subtitle="Cria um atalho para este arquivo. Se mudar ele de pasta, ligue de novo.",
+                                      active=appimage.no_menu())
+            self.menu.connect("notify::active", self.trocar_atalho)
+            corpo.append(self.menu)
         self.append(corpo)
         self.mostrar()
 
@@ -52,7 +57,7 @@ class NovaVersao(Gtk.Box):
             frase = f"Você usa o {VERSAO}. " + ("Este abre de uma pasta, então a troca é pela página do projeto." if pela_pasta else "Suas preferências e seus backups continuam.")
         else:
             titulo, botao = f"Faxina {VERSAO}", "Procurar versão nova"
-            frase = time.strftime("Você já tem a mais nova. Última busca em %d/%m às %H:%M.", time.localtime(self.quando)) if self.quando else "Veja se já saiu uma versão mais nova"
+            frase = time.strftime("Nenhuma versão nova até %d/%m às %H:%M", time.localtime(self.quando)) if self.quando else "Veja se já saiu uma versão mais nova"
         if self.lendo:
             frase, botao = "Procurando no GitHub…", "Procurando…"
         self.linha.set_title(esc(titulo))
@@ -113,6 +118,12 @@ class NovaVersao(Gtk.Box):
         except (OSError, ValueError) as e:
             self.janela.mostrar_erro("Não deu para guardar a escolha", str(e))
 
+    def trocar_atalho(self, *_):
+        try:
+            appimage.por_no_menu() if self.menu.get_active() else appimage.tirar_do_menu()
+        except OSError as e:
+            self.janela.mostrar_erro("Não deu para mudar o atalho", str(e))
+
     def abrir_pagina(self):
         Gtk.UriLauncher(uri=novaversao.PAGINA).launch(self.janela, None, None)
 
@@ -121,7 +132,7 @@ class NovaVersao(Gtk.Box):
     def confirmar(self):
         if self.janela.ocupado:
             return
-        como = "O sistema vai pedir a sua senha para instalar." if novaversao.forma() in (novaversao.DEB, novaversao.RPM) else "O arquivo novo entra no lugar do antigo, com o mesmo nome."
+        como = "O sistema vai pedir a sua senha para instalar." if novaversao.forma() in (novaversao.DEB, novaversao.RPM, novaversao.PACMAN) else "O arquivo novo entra no lugar do antigo, com o mesmo nome."
         self.janela.perguntar(f"Atualizar para o Faxina {self.versao}?", f"Ele é baixado da página do projeto e conferido antes de instalar. {como}",
                               "Atualizar", self.atualizar, perigo=False)
 

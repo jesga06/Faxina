@@ -10,14 +10,14 @@ import tempfile
 import time
 from dataclasses import dataclass
 
-from . import VERSAO, appimage, config, fontes
+from . import VERSAO, appimage, arch, config, fontes
 from .fontes import Cancelado, Falha, resumo_erro, rodar
 
 API = "https://api.github.com/repos/bezkyn/Faxina/releases/latest"
 PAGINA = "https://github.com/bezkyn/Faxina/releases/latest"
 ORIGEM = "https://github.com/bezkyn/Faxina/releases/download/"
-DEB, RPM, APPIMAGE, PASTA = "deb", "rpm", "appimage", "pasta"
-ARQUIVOS = {DEB: "faxina.deb", RPM: "faxina.rpm", APPIMAGE: "Faxina.AppImage"}
+DEB, RPM, PACMAN, APPIMAGE, PASTA = "deb", "rpm", "pacman", "appimage", "pasta"
+ARQUIVOS = {DEB: "faxina.deb", RPM: "faxina.rpm", PACMAN: "faxina.pkg.tar.zst", APPIMAGE: "Faxina.AppImage"}
 LIMITE = 300 * 10**6
 RAIZ = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # O pacote é copiado para uma pasta só do administrador e conferido lá, para ninguém trocá-lo depois da conferência.
@@ -32,6 +32,12 @@ head -c 300000000 -- "$1" > "$d/faxina.rpm" || exit 1
 echo "$2  $d/faxina.rpm" | sha256sum -c --status || exit 3
 [ "$(rpm -qp --qf '%{NAME}' "$d/faxina.rpm")" = faxina ] || exit 3
 /usr/bin/dnf5 install -y -- "$d/faxina.rpm"
+"""
+INSTALAR_PACMAN = """trap '' PIPE; umask 022; d=$(mktemp -d) || exit 1; trap 'rm -rf "$d"' EXIT; chmod 755 "$d"
+head -c 300000000 -- "$1" > "$d/faxina.pkg.tar.zst" || exit 1
+echo "$2  $d/faxina.pkg.tar.zst" | sha256sum -c --status || exit 3
+[ "$(pacman -Qp -- "$d/faxina.pkg.tar.zst" | cut -d' ' -f1)" = faxina ] || exit 3
+/usr/bin/pacman -U --noconfirm -- "$d/faxina.pkg.tar.zst"
 """
 
 
@@ -56,7 +62,7 @@ def forma():
     if appimage.caminho():
         return APPIMAGE
     if RAIZ == "/usr/share/faxina":
-        return DEB if fontes.base_debian() else RPM
+        return PACMAN if fontes.base_arch() else DEB if fontes.base_debian() else RPM
     return PASTA
 
 
@@ -64,7 +70,7 @@ def sou_eu(app):
     """`app`, da lista de aplicativos, é este Faxina que está aberto?"""
     f = forma()
     return (f == DEB and (app.tipo, app.id.split(":")[0]) == ("deb", "faxina")) or \
-        (f == RPM and (app.tipo, app.id) == ("rpm", "faxina")) or \
+        (f in (RPM, PACMAN) and (app.tipo, app.id) == (f, "faxina")) or \
         (f == APPIMAGE and app.tipo == "appimage" and app.id == os.path.realpath(appimage.caminho()))
 
 
@@ -111,7 +117,7 @@ def procurar():
 # ----- busca sozinha -----
 
 def sozinho():
-    """Procurar uma vez por dia? Na dúvida, não usa a internet."""
+    """Procurar ao abrir? Na dúvida, não usa a internet."""
     try:
         return config.ler().get("procurar_versao", True) is True
     except (OSError, ValueError):
@@ -133,7 +139,7 @@ def lembrar(lancamento):
 
 
 def esta_na_hora():
-    return sozinho() and not 0 <= time.time() - lembrada()[1] < 20 * 3600
+    return sozinho() and not 0 <= time.time() - lembrada()[1] < 3600
 
 
 # ----- troca -----
@@ -168,6 +174,9 @@ def baixar(lancamento, nome, destino, ao_andar=lambda parte: None, parar=lambda:
 
 
 def versao_do_pacote():
+    if forma() == PACMAN:
+        p = arch.instalados().get("faxina")
+        return p.versao.rsplit("-", 1)[0] if p else ""
     cmd = ["rpm", "-q", "--qf", "%{VERSION}", "faxina"] if forma() == RPM else ["dpkg-query", "-W", "-f=${Version}", "faxina"]
     r = rodar(cmd)
     return r.stdout.strip() if r.returncode == 0 else ""
@@ -199,6 +208,10 @@ def trocar_rpm(lancamento, ao_andar, parar):
     _trocar_pacote(lancamento, RPM, INSTALAR_RPM, ao_andar, parar)
 
 
+def trocar_pacman(lancamento, ao_andar, parar):
+    _trocar_pacote(lancamento, PACMAN, INSTALAR_PACMAN, ao_andar, parar)
+
+
 def trocar_appimage(lancamento, ao_andar, parar):
     """O arquivo novo toma o lugar do antigo de uma vez só, com o mesmo nome. O que está aberto continua funcionando."""
     atual = os.path.realpath(appimage.caminho())
@@ -226,7 +239,7 @@ def atualizar(ao_andar=lambda parte: None, parar=lambda: False):
     lancamento = procurar()  # de novo, para instalar o que está publicado agora
     if not mais_nova(lancamento.versao):
         raise Falha("Você já tem a versão mais nova.")
-    {DEB: trocar_deb, RPM: trocar_rpm, APPIMAGE: trocar_appimage}[forma()](lancamento, ao_andar, parar)
+    {DEB: trocar_deb, RPM: trocar_rpm, PACMAN: trocar_pacman, APPIMAGE: trocar_appimage}[forma()](lancamento, ao_andar, parar)
     return lancamento.versao
 
 

@@ -60,6 +60,10 @@ def roteiro(j):
     apertar(j.get_visible_dialog(), f"Apagar {tamanho(soma)}")
     yield 7.4
     j.abrir("espaco")
+    yield 2.0
+    t["espaco"].mapa.blocos[0][0].emit("clicked")
+    yield 1.0
+    t["espaco"].dentro_mapa.blocos[2][0].emit("clicked")
     yield 2.4
     j.abrir("apps")
     yield 1.6

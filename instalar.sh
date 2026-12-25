@@ -9,7 +9,16 @@ trap 'echo; echo "RESULTADO: FALHOU na linha $LINENO. O registro está em $PWD/i
 echo "== Sistema"; . /etc/os-release; echo "$PRETTY_NAME"
 if [ "$(id -u)" = 0 ]; then echo "Rode sem sudo. O script pede a senha só para instalar as dependências."; false; fi
 
-if command -v apt-get >/dev/null && command -v dpkg-query >/dev/null; then
+if ls -d /var/lib/pacman/local/filesystem-[0-9]* >/dev/null 2>&1; then
+  PACOTES=(python-gobject gtk4 libadwaita glib2 polkit qpdf pacman-contrib fakeroot)
+  FALTAM=()
+  for p in "${PACOTES[@]}"; do pacman -Q "$p" >/dev/null 2>&1 || FALTAM+=("$p"); done
+  if [ ${#FALTAM[@]} -gt 0 ]; then
+    echo "== Instalando: ${FALTAM[*]}"
+    # No Arch, instalar algo novo sem atualizar o resto pode quebrar o que já existe.
+    sudo pacman -Syu --needed --noconfirm "${FALTAM[@]}"
+  fi
+elif command -v apt-get >/dev/null && command -v dpkg-query >/dev/null; then
   PACOTES=(python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 libglib2.0-bin pkexec qpdf)
   FALTAM=()
   for p in "${PACOTES[@]}"; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || FALTAM+=("$p"); done
@@ -27,7 +36,7 @@ elif command -v dnf5 >/dev/null && command -v rpm >/dev/null; then
     sudo dnf5 install -y "${FALTAM[@]}"
   fi
 else
-  echo "O Faxina é feito para Ubuntu, Debian (e derivados) ou Fedora com DNF5."
+  echo "O Faxina é feito para Ubuntu, Debian (e derivados), Fedora com DNF5 ou Arch."
   false
 fi
 

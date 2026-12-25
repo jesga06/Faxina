@@ -7,7 +7,7 @@ Entregar a limpeza do computador para um programa pede confiança. Esta página 
 - **Você vê antes.** Toda limpeza abre uma lista com o nome, o lugar e o tamanho de cada item. Nada sai antes de você confirmar.
 - **Só sai o que estava na lista.** Se um arquivo chegar à lixeira depois da revisão, ele fica. A exceção são os pacotes baixados, os relatórios de falha e os registros antigos, que o próprio sistema limpa por inteiro.
 - **Sozinho, ele não apaga nada.** O lembrete só avisa.
-- **Nada sai do seu computador.** Não há conta, estatística nem envio de dados. A internet serve para buscar atualizações e baixar pacotes. Uma vez por dia, ao abrir, o Faxina também pergunta ao GitHub qual é a versão mais nova dele, sem mandar nada sobre você. Dá para desligar em **Atualizações**.
+- **Nada sai do seu computador.** Não há conta, estatística nem envio de dados. A internet serve para buscar atualizações e baixar pacotes. Ao abrir, no máximo uma vez por hora, o Faxina também pergunta ao GitHub qual é a versão mais nova dele, sem mandar nada sobre você. Dá para desligar em **Atualizações**.
 
 ## Limpeza
 
@@ -17,8 +17,8 @@ Entregar a limpeza do computador para um programa pede confiança. Esta página 
 | Lixeira de pendrives e HDs | A sua lixeira em cada disco conectado | |
 | Miniaturas | Imagens pequenas das pastas. Voltam quando você abre a pasta | ✓ |
 | Cache de aplicativos | Arquivos temporários. Alguns programas abrem mais devagar na primeira vez | |
-| Pacotes baixados | Instaladores que o apt ou o dnf5 já usou | ✓ |
-| Pacotes que sobraram | Vieram com programas que você não tem mais | |
+| Pacotes baixados | Instaladores que o apt ou o dnf5 já usou. No Arch, só os de versões antigas | ✓ |
+| Pacotes que sobraram | Vieram com programas que você não tem mais. No Arch, quem tem ícone no menu fica | |
 | Versões antigas de Snap | Guardadas para voltar atrás | |
 | Relatórios de falha | Só interessam a quem desenvolve | |
 | Registros antigos | Com mais de 7 dias | |
@@ -34,15 +34,25 @@ Entregar a limpeza do computador para um programa pede confiança. Esta página 
 - Os navegadores de teste do Playwright.
 - Qualquer pasta que você colocar em **Preferências > Pastas protegidas**.
 
+## Espaço
+
+Só sai arquivo da sua pasta pessoal, um por um, sempre com confirmação e sempre para a lixeira. Dá para desfazer na hora.
+
+- **Nunca apaga** pastas inteiras, arquivos do sistema, configurações dos programas, AppImages nem o que está em uma pasta que você protegeu.
+- **Pode apagar** só aparece quando ele tem certeza: o conteúdo é idêntico ao de outro arquivo que fica, ou é o instalador de um programa que já está no computador. Cópias só ganham esse aviso em Vídeos, Imagens, Músicas, Documentos, Downloads e na Área de trabalho. Em outras pastas, um arquivo igual a outro pode ser peça de um jogo ou de um projeto.
+- **Confere de novo na hora.** Se o arquivo mudou, se a outra cópia sumiu ou se o programa foi removido, ele fica no lugar.
+
 ## Aplicativos
 
-Antes de remover, o Faxina pergunta ao apt ou ao dnf5 o que mais sairia junto e mostra a lista. Se a remoção levasse uma parte essencial do sistema, ele recusa.
+Antes de remover, o Faxina pergunta ao apt, ao dnf5 ou ao pacman o que mais sairia junto e mostra a lista. Se a remoção levasse uma parte essencial do sistema, ele recusa.
 
 O backup já vem marcado:
 
 | Tipo | O que o backup guarda | Como volta |
 |---|---|---|
 | `.deb` / `.rpm` | Os pacotes, na mesma versão (no Fedora, se ainda estiverem no cache ou nos repositórios) | Sem internet quando a cópia está guardada e as dependências existem |
+| Arch | Os pacotes, na mesma versão. Se não estiverem guardados, vêm do arquivo histórico do Arch, com a assinatura | Sem internet quando as dependências existem |
+| AUR | O arquivo que o yay ou o paru montou, se ainda existir | Do jeito que estava |
 | Flatpak e Snap | De onde veio e os dados que seriam apagados | Baixa a versão atual e devolve os dados |
 | AppImage e locais | O arquivo e o atalho | Do jeito que estava |
 

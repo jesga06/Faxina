@@ -410,7 +410,7 @@ def qpdf(*args):
     try:
         r = subprocess.run([programa, "--warning-exit-0", *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=False)
     except FileNotFoundError as e:
-        dica = "sudo dnf5 install qpdf" if fontes.base_fedora() else "sudo apt install qpdf"
+        dica = "sudo pacman -S qpdf" if fontes.base_arch() else "sudo dnf5 install qpdf" if fontes.base_fedora() else "sudo apt install qpdf"
         raise Falha(f"Para PDF, falta o programa qpdf. Instale com: {dica}") from e
     except subprocess.TimeoutExpired as e:
         raise Falha("O PDF demorou demais para ser lido.") from e

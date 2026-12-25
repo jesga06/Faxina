@@ -18,6 +18,8 @@ O [guia de desenvolvimento](docs/desenvolver.md) mostra como rodar e como tudo e
 2. Mude o que precisa e rode `python3 testes/teste_fontes.py`.
 3. Abra um pull request contando o que muda para quem usa.
 
+Quem contribui entra nos créditos. Coloque o seu @ em `CONTRIBUIDORES`, no arquivo `faxina/__init__.py`, e em Quem faz, no `README.md`.
+
 Se a mudança for grande, abra uma conversa antes. Assim ninguém perde tempo.
 
 ## Convivência

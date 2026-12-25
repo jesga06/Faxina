@@ -1,12 +1,12 @@
 # Como instalar
 
-O Faxina funciona no **Ubuntu 24.04 ou mais novo**, no **Zorin OS 18**, no **Linux Mint 22**, no **Debian 13** e no **Fedora (com DNF5)**, em computadores de 64 bits comuns (x86_64). Em Arch e outras famílias ele avisa que não é compatível e não abre.
+O Faxina funciona no **Ubuntu 24.04 ou mais novo**, no **Zorin OS 18**, no **Linux Mint 22**, no **Debian 13**, no **Fedora (com DNF5)** e no **Arch Linux** e derivados, em computadores de 64 bits comuns (x86_64). No openSUSE e em outras famílias ele avisa que não é compatível e não abre.
 
-Existem dois jeitos. Na dúvida, vá de `.deb` (Ubuntu/Debian) ou `.rpm` (Fedora).
+Existem dois jeitos. Na dúvida, vá de `.deb` (Ubuntu/Debian), `.rpm` (Fedora) ou `.pkg.tar.zst` (Arch).
 
-| | `.deb` / `.rpm` | AppImage |
+| | `.deb` / `.rpm` / `.pkg.tar.zst` | AppImage |
 |---|---|---|
-| Aparece no menu | Sim | Não, você abre pelo arquivo |
+| Aparece no menu | Sim | Sim, se você ligar: abra o Faxina, vá em Atualizações e ligue **Mostrar no menu de aplicativos** |
 | Pede senha para instalar | Sim | Não instala nada |
 | Bom para | Usar sempre | Experimentar, ou levar no pendrive |
 
@@ -37,6 +37,19 @@ cd ~/Downloads
 sudo dnf5 install ./faxina.rpm
 ```
 
+## Com o arquivo .pkg.tar.zst (Arch)
+
+1. Baixe o [faxina.pkg.tar.zst](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.pkg.tar.zst).
+2. Atualize o sistema e instale, pelo terminal:
+
+```bash
+sudo pacman -Syu
+cd ~/Downloads
+sudo pacman -U faxina.pkg.tar.zst
+```
+
+Atualizar antes evita o erro 404 ao baixar o que o Faxina precisa. No Arch, a lista de pacotes envelhece em poucos dias.
+
 ## Com o AppImage
 
 1. Baixe o [Faxina.AppImage](https://github.com/bezkyn/Faxina/releases/latest/download/Faxina.AppImage).
@@ -57,7 +70,7 @@ Se você ligar o lembrete de limpeza e depois mudar o AppImage de pasta, ligue o
 
 O Faxina avisa quando sai uma versão nova. Em **Atualizações**, clique em **Atualizar**: ele baixa, confere se o arquivo é igual ao publicado e instala. Suas preferências, seu histórico e seus backups continuam no lugar.
 
-- No `.deb` e no `.rpm`, o sistema pede a sua senha.
+- No `.deb`, no `.rpm` e no pacote do Arch, o sistema pede a sua senha.
 - No AppImage, o arquivo novo fica no lugar do antigo, com o mesmo nome.
 - Se você abre o Faxina por uma pasta, o botão leva à página do projeto, e a troca é com você.
 
@@ -70,6 +83,7 @@ Até a 0.13 esse botão não existia. Se a sua é uma dessas, baixe a nova e rep
 ```bash
 sudo apt remove faxina   # Ubuntu, Debian, Zorin e Mint
 sudo dnf5 remove faxina  # Fedora
+sudo pacman -R faxina    # Arch
 ```
 
 No caso do AppImage, basta apagar o arquivo. Suas preferências, o histórico e os backups ficam em duas pastas. Se quiser apagar isso também:

@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from urllib.parse import unquote
 
-from . import config, fontes
+from . import arch, config, fontes
 from .fontes import Cancelado, Falha, ler_desktop, resumo_erro, rodar
 
 
@@ -65,6 +65,11 @@ COMANDOS_RAIZ = {
     "pacotes": "/usr/bin/apt-get -o DPkg::Lock::Timeout=30 clean || r=1",
     "falhas": "/usr/bin/find /var/crash -xdev -mindepth 1 -maxdepth 1 -type f -delete || r=1",
     "registros": "/usr/bin/journalctl --vacuum-time=7d || r=1",
+}
+COMANDOS_RAIZ_ARCH = {
+    "sobras": arch.TIRAR_SOBRAS,
+    "pacotes": "/usr/bin/pacman -Sc --noconfirm || r=1",
+    "falhas": "/usr/bin/find /var/lib/systemd/coredump -xdev -mindepth 1 -maxdepth 1 -type f -delete || r=1",
 }
 COMANDOS_RAIZ_FEDORA = {
     "sobras": "/usr/bin/dnf5 autoremove -y || r=1",
@@ -120,13 +125,15 @@ def alvos(cat):
     if cat == "lixeira":
         return [c for sub in ("files", "info", "expunged") for c in dentro(os.path.join(pasta_lixeira(), sub))]
     if cat == "pacotes":
+        if fontes.base_arch():
+            return arch.baixados_velhos()
         if fontes.base_fedora() and not fontes.base_debian():
             return glob.glob("/var/cache/libdnf5/*/packages/*.rpm")
         return glob.glob("/var/cache/apt/archives/*.deb") + glob.glob("/var/cache/apt/archives/partial/*.deb")
     if cat == "miniaturas":
         return dentro(os.path.join(pasta_cache(), "thumbnails"))
     if cat == "falhas":
-        pasta = "/var/lib/systemd/coredump" if (fontes.base_fedora() and not fontes.base_debian()) else "/var/crash"
+        pasta = "/var/lib/systemd/coredump" if fontes.base_arch() or (fontes.base_fedora() and not fontes.base_debian()) else "/var/crash"
         return [c for c in dentro(pasta) if os.path.isfile(c) and not os.path.islink(c)]
     if cat == "registros":
         limite = time.time() - 7 * 86400
@@ -214,7 +221,14 @@ def sobras_dnf(levantar=False):
 
 
 def sobras(levantar=False):
-    """{pacote: (versão, bytes)} que o apt ou dnf5 removeria por não serem mais usados."""
+    """{pacote: (versão, bytes)} que o gerenciador removeria por não serem mais usados."""
+    if fontes.base_arch():
+        try:
+            return {p.nome: (p.versao, p.tamanho) for p in arch.sobras()}
+        except Falha:
+            if levantar:
+                raise
+            return {}
     if fontes.base_fedora() and not fontes.base_debian():
         return sobras_dnf(levantar=levantar)
     if not shutil.which("apt-get"):
@@ -483,7 +497,9 @@ def itens(cat):
         for c in alvos(cat):
             nome, detalhe = os.path.basename(c), ""
             if cat == "pacotes":
-                if nome.endswith(".rpm"):
+                if partes := arch.partes_do_arquivo(c):
+                    nome, detalhe = partes[0], f"Versão {partes[1]}"
+                elif nome.endswith(".rpm"):
                     base = re.sub(r"\.(?:x86_64|i686|i386|noarch|aarch64|armv7hl|ppc64le|s390x|riscv64|src)$", "", nome.removesuffix(".rpm"))
                     partes = base.rsplit("-", 2)
                     nome, detalhe = partes[0], f"Versão {'-'.join(partes[1:])}" if len(partes) == 3 else detalhe
@@ -553,10 +569,10 @@ def medir():
 def comando_raiz(ids, snaps=()):
     """Junta o que precisa de senha em um pedido só."""
     fedora = fontes.base_fedora() and not fontes.base_debian()
-    tabela = {**COMANDOS_RAIZ, **COMANDOS_RAIZ_FEDORA} if fedora else COMANDOS_RAIZ
+    tabela = {**COMANDOS_RAIZ, **(COMANDOS_RAIZ_ARCH if fontes.base_arch() else COMANDOS_RAIZ_FEDORA if fedora else {})}
     partes = [tabela[i] for i in COMANDOS_RAIZ if i in ids]
     argumentos = [x for par in snaps for x in par] if "snaps" in ids else []
-    preparo = "trap '' PIPE; r=0; " if fedora else "trap '' PIPE; export DEBIAN_FRONTEND=noninteractive; r=0; "
+    preparo = "trap '' PIPE; r=0; " if fedora or fontes.base_arch() else "trap '' PIPE; export DEBIAN_FRONTEND=noninteractive; r=0; "
     return ["pkexec", "/bin/sh", "-c", preparo + "; ".join(partes) + "; exit $r", "faxina", *argumentos] if partes else []
 
 

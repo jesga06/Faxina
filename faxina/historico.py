@@ -6,8 +6,8 @@ import os
 import time
 from dataclasses import dataclass, field
 
-LIMPEZA, REMOCAO, RESTAURACAO, ATUALIZACAO, LIXEIRA, PRIVACIDADE, AJUSTE, FALHA = (
-    "limpeza", "remocao", "restauracao", "atualizacao", "lixeira", "privacidade", "ajuste", "falha")
+LIMPEZA, REMOCAO, RESTAURACAO, ATUALIZACAO, LIXEIRA, PRIVACIDADE, AJUSTE, FALHA, INSTALACAO = (
+    "limpeza", "remocao", "restauracao", "atualizacao", "lixeira", "privacidade", "ajuste", "falha", "instalacao")
 MAXIMO = 500
 MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
 

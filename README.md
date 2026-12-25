@@ -13,6 +13,8 @@
   &nbsp;·&nbsp;
   <a href="https://github.com/bezkyn/Faxina/releases/latest/download/faxina.rpm"><b>Baixar .rpm</b></a>
   &nbsp;·&nbsp;
+  <a href="https://github.com/bezkyn/Faxina/releases/latest/download/faxina.pkg.tar.zst"><b>Baixar para o Arch</b></a>
+  &nbsp;·&nbsp;
   <a href="https://github.com/bezkyn/Faxina/releases/latest/download/Faxina.AppImage"><b>Baixar AppImage</b></a>
   &nbsp;·&nbsp;
   <a href="docs/guia.md">Guia de uso</a>
@@ -36,9 +38,11 @@ O Faxina junta essas tarefas em uma janela, em português, para quem nunca abriu
 
 **Limpa sem susto.** Lixeira, miniaturas, pacotes baixados, sobras e cache. Cada item aparece com nome, lugar e tamanho antes de sair.
 
-**Mostra para onde foi o espaço.** Arquivos grandes, esquecidos em Downloads e fotos repetidas, mesmo com nomes diferentes.
+**Mostra para onde foi o espaço.** Um mapa em blocos, com cores que dizem o que pode apagar, o que conferir antes e no que não mexer. Também acha arquivos grandes, esquecidos em Downloads e fotos repetidas, mesmo com nomes diferentes.
 
-**Remove aplicativos com volta.** Vale para `.deb`, `.rpm`, Flatpak, Snap e AppImage. O backup já vem marcado, e se bater o arrependimento é só restaurar.
+**Remove aplicativos com volta.** Vale para `.deb`, `.rpm`, pacotes do Arch e da AUR, Flatpak, Snap e AppImage. O backup já vem marcado, e se bater o arrependimento é só restaurar.
+
+**Instala o que você baixou.** Arraste o arquivo, mesmo dentro de um `.zip`. O Faxina descobre o que é, diz se serve no seu computador e mostra o que entra e o que sai antes de instalar.
 
 **Atualiza tudo em um botão.** Sistema, Flatpak e Snap, com as correções de segurança primeiro.
 
@@ -77,17 +81,18 @@ As imagens usam dados de exemplo.
 
 ## Instalar
 
-Funciona no **Ubuntu 24.04** ou mais novo, **Zorin OS 18**, **Linux Mint 22**, **Debian 13** e **Fedora** (com DNF5).
+Funciona no **Ubuntu 24.04** ou mais novo, **Zorin OS 18**, **Linux Mint 22**, **Debian 13**, **Fedora** (com DNF5) e **Arch Linux** e derivados.
 
-1. Baixe o [**faxina.deb**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.deb) (Ubuntu/Debian) ou o [**faxina.rpm**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.rpm) (Fedora).
-2. Dê dois cliques no arquivo e clique em Instalar. No Fedora, use o comando logo abaixo.
+1. Baixe o [**faxina.deb**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.deb) (Ubuntu/Debian), o [**faxina.rpm**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.rpm) (Fedora) ou o [**faxina.pkg.tar.zst**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.pkg.tar.zst) (Arch).
+2. Dê dois cliques no arquivo e clique em Instalar. No Fedora e no Arch, use o comando logo abaixo.
 3. Abra o Faxina pelo menu de aplicativos.
 
 Pelo terminal também dá:
 
 ```bash
-sudo apt install ./faxina.deb   # Ubuntu, Debian, Zorin e Mint
-sudo dnf5 install ./faxina.rpm  # Fedora
+sudo apt install ./faxina.deb       # Ubuntu, Debian, Zorin e Mint
+sudo dnf5 install ./faxina.rpm      # Fedora
+sudo pacman -U faxina.pkg.tar.zst   # Arch
 ```
 
 Quer só experimentar, sem instalar? Use o [**AppImage**](https://github.com/bezkyn/Faxina/releases/latest/download/Faxina.AppImage). O [guia de instalação](docs/instalar.md) mostra cada passo e o que fazer se algo não der certo.
@@ -110,8 +115,15 @@ Achou um defeito, não entendeu um texto ou teve uma ideia? [Conte aqui](https:/
 
 Se quiser mexer no código, comece pelo [guia de desenvolvimento](docs/desenvolver.md) e por [como ajudar](CONTRIBUTING.md). O que mudou em cada versão está em [Novidades](NOVIDADES.md).
 
+## Quem faz
+
+- [@bezkyn](https://github.com/bezkyn) idealizou o Faxina e cuida do projeto
+- [@jesga06](https://github.com/jesga06) trouxe o suporte ao Fedora e a ordem dos aplicativos
+
+Ajudou com alguma coisa? O seu @ entra aqui e nos créditos do aplicativo.
+
 ## Agradecimentos
 
-O Faxina foi escrito do zero, em Python com GTK 4 e libadwaita, com inspiração no [Stacer](https://github.com/oguzhaninan/Stacer), no [BleachBit](https://www.bleachbit.org), no CCleaner e no PrivaZer. Os ícones são do [Phosphor](https://phosphoricons.com) (MIT).
+O Faxina foi feito com IA, do zero, em Python com GTK 4 e libadwaita, com inspiração no [Stacer](https://github.com/oguzhaninan/Stacer), no [BleachBit](https://www.bleachbit.org), no CCleaner e no PrivaZer. Os ícones são do [Phosphor](https://phosphoricons.com) (MIT).
 
 A licença é a [MIT](LICENSE): use, estude, mude e passe adiante. O AppImage leva junto bibliotecas de outros projetos, cada uma com a sua licença, em `usr/share/licencas`.

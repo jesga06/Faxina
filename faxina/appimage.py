@@ -51,3 +51,57 @@ def programa(nome):
     if caminho() and os.path.isfile(dentro):
         return dentro, dict(os.environ, LC_ALL="C.UTF-8", LD_LIBRARY_PATH=os.path.join(usr, "lib"))
     return nome, dict(os.environ, LC_ALL="C.UTF-8")
+
+
+# ----- atalho no menu, que o AppImage não cria sozinho -----
+
+NOME = "local.faxina.Faxina"
+DADOS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "dados")
+
+
+def da_conta(*partes):
+    return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), *partes)
+
+
+def linha_exec(programa=""):
+    """Como a especificação dos atalhos pede: aspas, e barra dobrada por ser um texto dentro de outro."""
+    c = programa or caminho()
+    for especial in ("\\", '"', "`", "$"):
+        c = c.replace(especial, "\\" + especial)
+    return 'Exec="' + c.replace("%", "%%").replace("\\", "\\\\") + '"'
+
+
+def no_menu():
+    try:
+        with open(da_conta("applications", NOME + ".desktop"), encoding="utf-8") as arq:
+            return linha_exec() in arq.read().splitlines()
+    except (OSError, ValueError):
+        return False
+
+
+def icones():
+    """(de onde, para onde) de cada tamanho do ícone."""
+    pares = [(os.path.join(DADOS, NOME + ".svg"), da_conta("icons/hicolor/scalable/apps", NOME + ".svg"))]
+    pasta = os.path.join(DADOS, "icone")
+    return pares + [(os.path.join(pasta, t, NOME + ".png"), da_conta("icons/hicolor", t, "apps", NOME + ".png")) for t in sorted(os.listdir(pasta))]
+
+
+def por_no_menu():
+    for origem, destino in icones():
+        os.makedirs(os.path.dirname(destino), exist_ok=True)
+        with open(origem, "rb") as de, open(destino, "wb") as para:
+            para.write(de.read())
+    atalho = da_conta("applications", NOME + ".desktop")
+    os.makedirs(os.path.dirname(atalho), exist_ok=True)
+    with open(atalho + ".novo", "w", encoding="utf-8") as arq:
+        arq.write("[Desktop Entry]\nType=Application\nName=Faxina\nComment=Limpar o sistema e remover aplicativos\n"
+                  f"{linha_exec()}\nIcon={NOME}\nCategories=System;Utility;\nKeywords=desinstalar;remover;aplicativos;\n")
+    os.replace(atalho + ".novo", atalho)
+
+
+def tirar_do_menu():
+    if not no_menu():
+        return  # é de outro Faxina
+    for arq in (da_conta("applications", NOME + ".desktop"), *(destino for _, destino in icones())):
+        if os.path.exists(arq):
+            os.unlink(arq)

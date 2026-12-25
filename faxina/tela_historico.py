@@ -11,6 +11,7 @@ ICONES = {
     historico.RESTAURACAO: ("ph-arrow-counter-clockwise-symbolic", "bom"), historico.ATUALIZACAO: ("ph-arrows-clockwise-symbolic", "cor-atualizacoes"),
     historico.LIXEIRA: ("ph-trash-symbolic", "cor-espaco"), historico.PRIVACIDADE: ("ph-shield-check-symbolic", "cor-privacidade"),
     historico.AJUSTE: ("ph-gear-six-symbolic", "cor-servicos"), historico.FALHA: ("ph-warning-fill-symbolic", "atencao"),
+    historico.INSTALACAO: ("ph-download-simple-symbolic", "cor-apps"),
 }
 
 

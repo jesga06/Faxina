@@ -18,11 +18,21 @@ Ainda assim, é um projeto novo. Mantenha uma cópia do que é importante em out
 
 Não. Não há conta, estatística nem propaganda.
 
-Uma vez por dia, ao abrir, ele pergunta ao GitHub qual é a versão mais nova do Faxina. É como visitar a página do projeto: o GitHub vê o endereço da sua internet, e mais nada. Se preferir, desligue **Procurar sozinho** no fim da tela Atualizações e use o botão só quando quiser.
+Ao abrir, no máximo uma vez por hora, ele pergunta ao GitHub qual é a versão mais nova do Faxina. É como visitar a página do projeto: o GitHub vê o endereço da sua internet, e mais nada. Se preferir, desligue **Procurar sozinho** no fim da tela Atualizações e use o botão só quando quiser.
 
 ### Funciona no Fedora, no Arch ou no openSUSE?
 
-No **Fedora com DNF5**, sim. Em Arch, openSUSE e outras famílias, ainda não — preferi suportar bem alguns sistemas a funcionar pela metade em todos.
+No **Fedora com DNF5** e no **Arch** (e derivados), sim. No openSUSE e em outras famílias, ainda não. Preferi suportar bem alguns sistemas a funcionar pela metade em todos.
+
+### E a AUR?
+
+O Faxina mostra, remove e faz backup do que você instalou da AUR. O backup precisa do arquivo que o yay ou o paru montou, então, se você limpou o cache deles, ele avisa que não dá.
+
+Atualizar os programas da AUR continua com o yay ou o paru. Cada atualização roda uma receita escrita por outra pessoa, e é você quem deve ler antes.
+
+### Por que no Arch não dá para atualizar só um programa?
+
+Porque o próprio Arch não suporta isso. Os programas são feitos para andar juntos, e atualizar um sozinho pode quebrar os outros. Por isso o Faxina atualiza tudo de uma vez, e a busca por novidades usa uma lista separada, sem mexer na do sistema.
 
 ### Por que não está na Flathub?
 

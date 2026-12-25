@@ -12,15 +12,17 @@ import struct
 import subprocess
 import sys
 import tempfile
+import shlex
 import threading
 import time
 import unittest
 import zipfile
 import zlib
 from unittest import mock
+from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-from faxina import atualizacoes, backups, config, emuso, espaco, fontes as f, historico, inicio, lembrete, lentidao, limpeza, maquina, metadados, navegadores, novaversao, processos, repetidos, repositorios, servicos, sistema, sobras, triturador, vassoura, verificacao  # noqa: E402
+from faxina import appimage, arch, atualizacoes, backups, config, emuso, espaco, fontes as f, historico, inicio, instalador, lembrete, lentidao, limpeza, mapa, maquina, metadados, navegadores, novaversao, processos, repetidos, repositorios, servicos, sistema, sobras, triturador, vassoura, verificacao, vistos  # noqa: E402
 
 
 def resposta(codigo=0, saida="", erro=""):
@@ -31,6 +33,9 @@ def gravar(caminho, conteudo):
     os.makedirs(os.path.dirname(caminho), exist_ok=True)
     with open(caminho, "wb") as arq:
         arq.write(conteudo if isinstance(conteudo, bytes) else conteudo.encode())
+
+
+arch.base = lambda: False  # os testes imitam outros sistemas, e também rodam dentro de um Arch
 
 
 class Leitura(unittest.TestCase):
@@ -151,6 +156,9 @@ class Leitura(unittest.TestCase):
         # Na data: mais recentes primeiro, desempate por nome, sem data sempre no final.
         self.assertEqual([a.nome for a in f.ordenar_apps(apps, "data")], ["Beta", "gama", "Zeta", "Alfa"])
         self.assertEqual([a.nome for a in f.ordenar_apps(apps, "data", reverso=True)], ["Zeta", "Beta", "gama", "Alfa"])
+        com_acento = [f.App(f.DEB, n, n) for n in ("Discos", "Contatos", "Câmera", "Calendário", "Ícones", "Imagens", "ação")]
+        self.assertEqual([a.nome for a in f.ordenar_apps(com_acento)], ["ação", "Calendário", "Câmera", "Contatos", "Discos", "Ícones", "Imagens"])
+        self.assertLess(f.comparar_apps(com_acento[2], com_acento[1], "nome"), 0)
         # comparar_apps deve coincidir com ordenar_apps em todos os modos.
         self.assertLess(f.comparar_apps(apps[1], apps[0], "nome"), 0)
         self.assertGreater(f.comparar_apps(apps[1], apps[0], "nome", True), 0)
@@ -257,6 +265,8 @@ class Remocao(unittest.TestCase):
         self.assertIn("zorin-os-desktop", f.consequencias(self.deb, ["zorin-os-desktop:amd64"])[0])
         self.assertEqual(len(f.consequencias(self.deb, ["yelp", "gnome-tweaks", "zorin-os-desktop"])), 3)
         self.assertEqual(f.consequencias(self.deb, ["vlc-plugin"]), [])
+        self.assertEqual(f.consequencias(f.App(f.DEB, "zorin-os-upgrader", "")), [f.FERRAMENTAS["zorin-os-upgrader"]])
+        self.assertIn("próprio sistema", f.consequencias(f.App(f.DEB, "zorin-qualquer", ""))[0])
         self.assertEqual(f.consequencias(f.App(f.FLATPAK, "yelp", "")), [])
         self.assertFalse(set(f.FERRAMENTAS) & f.PROTEGIDOS)
 
@@ -1057,6 +1067,519 @@ class Sobras(unittest.TestCase):
         self.assertFalse(os.path.exists(self.t + "/.cache/rotulo"))
 
 
+class Instalador(unittest.TestCase):
+    """Instalar de verdade é testado no GitHub, em cada sistema, por ferramentas/testar-instalador.py."""
+
+    def setUp(self):
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        self.t = os.path.realpath(pasta.name)
+        limpo = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
+        for troca in (mock.patch.dict(os.environ, {**limpo, "HOME": self.t}, clear=True), mock.patch.object(instalador, "do_sistema", return_value=f.DEB)):
+            troca.start()
+            self.addCleanup(troca.stop)
+
+    def arq(self, nome, conteudo):
+        gravar(f"{self.t}/{nome}", conteudo)
+        return f"{self.t}/{nome}"
+
+    def test_reconhece_pelo_conteudo(self):
+        deb, elf = b"!<arch>\ndebian-binary   ", b"\x7fELF\2\1\1\0AI\2" + b"\0" * 5 + b"\2\0\x3e\0"
+        for nome, conteudo, certo in (("a.deb", deb, f.DEB), ("foto.jpg", deb, f.DEB), ("a.rpm", b"\xed\xab\xee\xdb", f.RPM), ("x", elf, f.APPIMAGE),
+                                      ("a.deb", b"MZ\x90", instalador.WINDOWS), ("a.run", b"\x7fELF", instalador.ROTEIRO), ("a.txt", b"#!/bin/sh", instalador.ROTEIRO),
+                                      ("a-1-1-any.pkg.tar.zst", b"\x28\xb5\x2f\xfd", f.PACMAN), ("a.pkg.tar.zst", b"nada", instalador.OUTRO), ("a.zip", b"PK\3\4", instalador.COMPACTADO),
+                                      ("a.flatpakref", b"[Flatpak Ref]\nName=a.b.c", f.FLATPAK), ("a.deb", b"<html>", instalador.OUTRO), ("a.snap", b"hsqs", f.SNAP)):
+            self.assertEqual(instalador.identificar(self.arq(nome, conteudo)), certo, nome)
+        self.assertEqual(instalador.maquina_do_elf(self.arq("x", elf)), "x86_64")
+
+    def test_de_outro_sistema_nao_instala(self):
+        a = instalador.olhar(self.arq("a.rpm", b"\xed\xab\xee\xdb"))
+        self.assertIn("Fedora", a.impede)
+        with mock.patch.object(instalador, "rodar") as r:
+            self.assertRaisesRegex(f.Falha, "Fedora", instalador.instalar, a, instalador.simular(a))
+        r.assert_not_called()
+        self.assertFalse(instalador.mesma_maquina("arm64", "x86_64"))
+        self.assertTrue(instalador.mesma_maquina("amd64", "x86_64") and instalador.mesma_maquina("all", "x86_64"))
+
+    def test_zip_escolhe_o_melhor_e_nao_escapa_da_pasta(self):
+        with zipfile.ZipFile(self.t + "/p.zip", "w") as z:
+            z.writestr("x/a.pkg.tar.zst", b"1")
+            z.writestr("B.AppImage", b"22")
+            z.writestr("../../../fora/c.deb", b"!<arch>\ndebian-binary   ")
+            z.writestr("__MACOSX/._c.deb", b"3")
+        dentro, _ = instalador.olhar_dentro(self.t + "/p.zip")
+        self.assertEqual([(d.nome, d.serve) for d in dentro], [("../../../fora/c.deb", True), ("B.AppImage", True), ("x/a.pkg.tar.zst", False)])
+        with mock.patch.object(instalador, "olhar", side_effect=lambda c, **_: c):
+            c = instalador.tirar_de_dentro(self.t + "/p.zip", dentro[0])
+        self.assertTrue(c.startswith(self.t + "/.cache/faxina/instalar-") and c.endswith("/c.deb"), c)
+        dentro[1].tamanho = 1  # diz que é menor do que é
+        self.assertRaisesRegex(f.Falha, "defeito", instalador.tirar_de_dentro, self.t + "/p.zip", dentro[1])
+
+    def test_explica_o_que_nao_e_instalador(self):
+        for nomes, certo in ((["p/configure", "p/a.c"], instalador.CODIGO), (["setup.exe"], instalador.WINDOWS), (["app/bin/app", "app/lib/x.so"], instalador.PRONTO), (["foto.jpg"], instalador.OUTRO)):
+            with zipfile.ZipFile(self.t + "/p.zip", "w") as z:
+                for n in nomes:
+                    z.writestr(n, "x")
+            self.assertEqual(instalador.olhar_dentro(self.t + "/p.zip"), ([], certo))
+        self.assertEqual(instalador.olhar_dentro(self.arq("ruim.zip", b"PK\3\4lixo")), ([], instalador.FECHADO))
+
+    def test_le_as_simulacoes(self):
+        self.assertEqual(instalador.interpretar_apt("Inst libum (1.0 Ubuntu)\nInst libtres [1.0] (2.0 Ubuntu)\nRemv antigo [1.0]\nInst ola (2.0 local)\nConf ola (2.0)\n"),
+                         (["libum", "ola"], ["libtres"], ["antigo"]))
+        dnf = ("Package  Arch  Version  Repository  Size\nInstalling:\n ola  noarch  2.0-1  @commandline  1 KiB\nInstalling dependencies:\n libum  x86_64  1-1  fedora  1 KiB\n"
+               "Upgrading:\n libtres  x86_64  2-1  updates  1 KiB\n   replacing libtres  x86_64  1-1  fedora  1 KiB\nRemoving:\n antigo  x86_64  1-1  fedora  1 KiB\n\nTransaction Summary:\n Installing: 2 packages\n")
+        self.assertEqual(instalador.interpretar_dnf(dnf), (["ola", "libum"], ["libtres"], ["antigo"]))
+
+    def pronto(self, **mais):
+        c = self.arq("a.deb", b"!<arch>\ndebian-binary   ")
+        return instalador.Arquivo(c, f.DEB, "Olá", pacote="ola", versao="2.0", soma=instalador.somar(c), **mais)
+
+    def test_bloqueia_o_que_quebraria(self):
+        a = self.pronto()
+        for saida, frase in (("Inst ola (2.0 x)\nRemv gnome-shell [1]\n", "essenciais"), ("", "não aceitou")):
+            with mock.patch.object(instalador, "versao_instalada", return_value=""), mock.patch.object(instalador, "rodar", return_value=resposta(saida=saida)):
+                self.assertIn(frase, instalador.simular(a).bloqueio)
+        with mock.patch.object(instalador, "versao_instalada", return_value="3.0"), mock.patch.object(instalador, "comparar", return_value=-1):
+            self.assertIn("mais nova", instalador.simular(a).bloqueio)
+        with mock.patch.object(instalador, "versao_instalada", return_value="2.0"):
+            self.assertIn("mesma versão", instalador.simular(a).bloqueio)
+        self.assertIn("peças que o seu sistema não tem", instalador.motivo_da_falha("The following packages have unmet dependencies:", resposta(1)))
+
+    def test_so_instala_o_que_a_pessoa_viu(self):
+        a, visto = self.pronto(), instalador.Plano(["ola"])
+        with mock.patch.object(instalador, "simular", return_value=instalador.Plano(["ola"], saem=["vlc"])), mock.patch.object(instalador, "rodar") as r:
+            self.assertRaisesRegex(f.Falha, "mudou desde", instalador.instalar, a, visto)
+        r.assert_not_called()
+        with mock.patch.object(instalador, "simular", return_value=visto), mock.patch.object(instalador, "rodar", return_value=resposta(126)) as r:
+            self.assertRaises(f.Cancelado, instalador.instalar, a, visto)
+        self.assertIn("--no-remove", r.call_args[0][0][3])
+        self.assertEqual(r.call_args[0][0][-2:], [a.caminho, a.soma])
+        gravar(a.caminho, b"!<arch>\ndebian-binary   outro")
+        self.assertRaisesRegex(f.Falha, "mudou depois que você conferiu", instalador.instalar, a, visto)
+
+    def test_appimage_vai_para_o_lugar_e_para_o_menu(self):
+        """Um programa de mentira que sabe extrair, como os de verdade."""
+        origem = self.arq("Downloads/Meu $App (1).AppImage", b"x")
+        a = instalador.Arquivo(origem, f.APPIMAGE, "Meu App", soma=instalador.somar(origem), tamanho=1)
+
+        def extrair(comando, tempo=0, pasta=None, **_):
+            raiz = pasta + "/squashfs-root/"
+            gravar(raiz + "meu.desktop", "[Desktop Entry]\nType=Application\nName=Meu Programa\nExec=meu --x %F\nIcon=meu\nCategories=Audio;\n")
+            gravar(raiz + "meu.svg", "<svg/>")
+            return resposta()
+        with mock.patch.object(instalador, "rodar", side_effect=extrair), mock.patch.object(f, "e_appimage", return_value=True):
+            plano = instalador.simular(a)
+            app = instalador.instalar(a, plano)
+            self.assertFalse(os.path.exists(origem))
+            self.assertEqual((app.nome, app.id), ("Meu Programa", self.t + "/AppImages/Meu _App (1).AppImage"))
+            self.assertTrue(os.access(app.id, os.X_OK))
+            self.assertEqual(len(app.atalhos), 2)  # o atalho e o ícone, para os dois saírem juntos
+            d = f.ler_desktop(app.atalhos[0])
+            self.assertEqual(shlex.split(d["Exec"])[0], app.id)
+            self.assertTrue(d["Exec"].endswith(" %U") and "--x" not in d["Exec"])
+            igual = instalador.Arquivo(self.arq("Downloads/Meu $App (1).AppImage", b"x"), f.APPIMAGE, "Meu App", soma=a.soma)
+            self.assertIn("igualzinho", instalador.simular(igual).bloqueio)
+
+    def test_oferece_o_flatpak(self):
+        c = self.arq("a.flatpakref", "[Flatpak Ref]\nName=com.github.johnfactotum.Foliate\nTitle=com.github.johnfactotum.Foliate from flathub\n")
+        with mock.patch.object(instalador.shutil, "which", return_value=None):
+            a = instalador.olhar(c)
+            self.assertTrue(a.impede and instalador.falta_apoio(a))
+            self.assertNotIn("Flatpak", instalador.procure_por())
+            with mock.patch.object(instalador, "rodar", return_value=resposta(126)):
+                self.assertRaises(f.Cancelado, instalador.por_apoio, f.FLATPAK)
+            with mock.patch.object(instalador, "do_sistema", return_value=f.PACMAN), \
+                    mock.patch.object(instalador, "rodar", return_value=resposta(1, erro="error: failed retrieving file 'x' : The requested URL returned error: 404")):
+                self.assertRaisesRegex(f.Falha, "tela Atualizações", instalador.por_apoio, f.FLATPAK)
+        self.assertNotIn("-Sy", instalador.APOIO[f.FLATPAK][2][f.PACMAN])
+        with mock.patch.object(instalador.shutil, "which", return_value="/usr/bin/flatpak"):
+            a = instalador.olhar(c)
+            self.assertFalse(a.impede or instalador.falta_apoio(a))
+            self.assertEqual((a.pacote, a.nome), ("com.github.johnfactotum.Foliate", "Foliate"))
+
+    def test_snap(self):
+        c = self.arq("nano.snap", b"hsqs")
+        with mock.patch.object(instalador.shutil, "which", return_value=None):
+            self.assertTrue(instalador.falta_apoio(instalador.olhar(c)))
+            with mock.patch.object(instalador, "do_sistema", return_value=f.PACMAN):
+                a = instalador.olhar(c)
+                self.assertIn("Arch", a.impede)
+                self.assertFalse(instalador.falta_apoio(a))
+            with mock.patch.object(instalador, "BLOQUEIO_DO_MINT", c), mock.patch.object(instalador, "rodar") as r:  # existe: é o Mint
+                self.assertIn("Mint bloqueia", instalador.olhar(c).impede)
+                self.assertRaisesRegex(f.Falha, "Mint", instalador.por_apoio, f.SNAP)
+            r.assert_not_called()
+        info = 'path:       "x"\nname:       nano\nsummary:    Small, friendly text editor\nversion:    9.4 classic\nnotes:\n  private:     false\n  confinement: classic\n'
+        with mock.patch.object(instalador.shutil, "which", return_value="/usr/bin/snap"), mock.patch.object(instalador, "rodar", return_value=resposta(saida=info)):
+            a = instalador.olhar(c)
+        self.assertEqual((a.nome, a.versao, a.descricao, a.solto), ("nano", "9.4", "Small, friendly text editor", True))
+        self.assertIn("--dangerous --classic", instalador.INSTALAR_SOLTO)
+        self.assertNotIn("--classic", instalador.INSTALAR[f.SNAP])
+
+    def test_downloads(self):
+        os.makedirs(self.t + "/Downloads")
+        self.arq("Downloads/a.rpm", b"\xed\xab\xee\xdb")
+        self.arq("Downloads/b.deb", b"!<arch>\ndebian-binary   ")
+        self.arq("Downloads/pagina.deb", b"<html>")
+        self.arq("Downloads/foto.jpg", b"x")
+        with mock.patch.object(espaco, "pacote_instalado", return_value=False):
+            self.assertEqual({os.path.basename(c): e for c, _, e in instalador.em_downloads()}, {"a.rpm": instalador.POR_QUE, "b.deb": instalador.VER})
+
+
+class Arch(unittest.TestCase):
+    """O pacman de verdade é testado no GitHub, em ferramentas/testar-arch.py."""
+
+    def setUp(self):
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        self.t = pasta.name
+        for troca in (mock.patch.object(f, "base_arch", return_value=True), mock.patch.object(arch, "BANCO", self.t + "/local"), mock.patch.object(arch, "CACHE", self.t + "/pkg")):
+            troca.start()
+            self.addCleanup(troca.stop)
+        os.makedirs(self.t + "/pkg")
+
+    def pacote(self, nome, versao="1.0-1", tamanho=1000, motivo=0, pede=()):
+        gravar(f"{self.t}/local/{nome}-{versao}/desc", f"%NAME%\n{nome}\n\n%VERSION%\n{versao}\n\n%ARCH%\nx86_64\n\n%INSTALLDATE%\n1700000000\n\n%SIZE%\n{tamanho}\n\n"
+               + ("%REASON%\n1\n\n" if motivo else "") + ("%DEPENDS%\n" + "\n".join(pede) + "\n\n" if pede else ""))
+
+    def test_familias_nao_se_misturam(self):
+        with mock.patch.object(f.shutil, "which", return_value="/usr/bin/x"):
+            self.assertFalse(f.base_debian())  # dá para instalar o apt no Arch
+            self.assertFalse(f.base_fedora())
+            self.assertTrue(f.suportado())
+
+    def test_le_o_registro(self):
+        self.pacote("vlc", "3:3.0.21-9", 5000, 1, ("glibc>=2.40", "a52dec"))
+        p = arch.instalados()["vlc"]
+        self.assertEqual((p.versao, p.tamanho, p.quando, p.automatico, p.pede), ("3:3.0.21-9", 5000, 1700000000.0, True, ["glibc", "a52dec"]))
+        self.assertEqual(arch.nome_do_arquivo(p), "vlc-3:3.0.21-9-x86_64")
+        self.assertEqual(arch.partes_do_arquivo("/x/vlc-plugin-a-3:3.0.21-9-x86_64.pkg.tar.zst"), ("vlc-plugin-a", "3:3.0.21-9"))
+        self.assertIsNone(arch.partes_do_arquivo("/x/foto.zip"))
+
+    def test_lista_com_aur(self):
+        self.pacote("vlc")
+        self.pacote("spotify")
+        self.pacote("glibc")
+        for n in ("vlc", "spotify", "glibc"):
+            gravar(f"{self.t}/apps/{n}.desktop", f"[Desktop Entry]\nType=Application\nName={n.title()}\nExec={n}\n")
+        donos = "".join(f"{self.t}/apps/{n}.desktop is owned by {n} 1.0-1\n" for n in ("vlc", "spotify", "glibc"))
+        with mock.patch.object(f, "rodar", side_effect=lambda c, **_: resposta(saida=donos if "-Qo" in c else "spotify\n")):
+            apps = {a.id: a for a in arch.listar(self.t + "/apps")}
+        self.assertEqual({k: a.escopo for k, a in apps.items()}, {"vlc": "", "spotify": "aur"})
+        self.assertEqual(apps["vlc"].instalado_em, 1700000000.0)
+
+    def test_prever_protege_e_nao_deixa_orfaos(self):
+        self.pacote("kcalc", motivo=1)
+        self.pacote("okular", motivo=1)
+        self.pacote("ark")
+        self.pacote("kde-graphics-meta", tamanho=0, pede=("kcalc", "okular", "ark"))
+        app = f.App(f.PACMAN, "kcalc", "KCalc")
+        with mock.patch.object(f, "rodar", return_value=resposta(saida="kde-graphics-meta\nkcalc\n")) as r:
+            p = f.prever(app)
+        self.assertNotIn("-Rcs", r.call_args[0][0])  # com o s, tirar uma calculadora levaria a área de trabalho
+        self.assertEqual((p.outros, p.manter, p.bloqueio), (["kde-graphics-meta"], ["okular"], ""))
+        c = f.comando(app, manter=p.manter)
+        self.assertEqual(c[:3] + c[4:], ["pkexec", "/bin/sh", "-c", "faxina", "kcalc", "okular"])
+        self.pacote("plasma-desktop")
+        with mock.patch.object(f, "rodar", return_value=resposta(saida="plasma-desktop\nkcalc\n")):
+            self.assertIn("essenciais", f.prever(app).bloqueio)
+        with mock.patch.object(f, "rodar", return_value=resposta(1, erro="error: target not found: kcalc\n")):
+            self.assertIn("não conseguiu", f.prever(app).bloqueio)
+        self.assertIn("já não está", f.prever(f.App(f.PACMAN, "nada", "Nada")).bloqueio)
+
+    def test_explica_as_ferramentas_do_xfce(self):
+        for pacote, frase in (("xfce4-notifyd", "avisos"), ("xfce4-screensaver", "bloquear"), ("nm-connection-editor", "rede")):
+            self.assertIn(frase, " ".join(f.consequencias(f.App(f.PACMAN, pacote, pacote))))
+        self.assertEqual(f.consequencias(f.App(f.PACMAN, "mousepad", "Mousepad")), [])
+
+    def test_sobras_e_pacotes_velhos(self):
+        self.pacote("solto", "2.0-1", 3000, 1)
+        self.pacote("linux", "6.1-1", 3000, 1)
+        self.pacote("com-icone", motivo=1)
+
+        def sobrou(orfaos, saem):
+            def rodar(c, **_):
+                if "-Rs" in c:
+                    self.assertNotIn("com-icone", c)
+                return resposta(saida="com-icone\n" if "-Qoq" in c else orfaos if "-Qdtq" in c else saem)
+            with mock.patch.object(f, "rodar", side_effect=rodar), mock.patch.object(arch.glob, "glob", side_effect=lambda p, g=arch.glob.glob: ["/x.desktop"] if p.startswith("/usr") else g(p)):
+                return limpeza.sobras()
+        self.assertEqual(sobrou("solto\ncom-icone\n", "solto\n"), {"solto": ("2.0-1", 3000)})
+        self.assertEqual(sobrou("com-icone\n", ""), {})
+        self.assertEqual(sobrou("solto\n", "solto\nlinux\n"), {})
+        for n in ("solto-2.0-1-x86_64.pkg.tar.zst", "solto-1.0-1-x86_64.pkg.tar.zst", "solto-1.0-1-x86_64.pkg.tar.zst.sig"):
+            gravar(f"{self.t}/pkg/{n}", "x")
+        self.assertEqual([(i.nome, i.detalhe) for i in limpeza.itens("pacotes")], [("solto", "Versão 1.0-1")])
+        c = limpeza.comando_raiz({"pacotes", "sobras"})[3]
+        self.assertIn("pacman -Sc --noconfirm", c)
+        self.assertNotIn("apt-get", c)
+
+    def test_backup_acha_o_do_yay_e_recusa_sem_copia(self):
+        self.pacote("spotify")
+        app = f.App(f.PACMAN, "spotify", "Spotify", escopo="aur")
+        os.makedirs(self.t + "/copia")
+        with mock.patch.dict(os.environ, HOME=self.t), mock.patch.object(arch, "baixar", side_effect=OSError):
+            self.assertRaisesRegex(f.Falha, "Não achei uma cópia de: spotify", arch.guardar, app, [], self.t + "/copia")
+            self.assertEqual(os.listdir(self.t + "/copia"), [])
+            gravar(self.t + "/.cache/yay/spotify/spotify-1.0-1-x86_64.pkg.tar.zst", "x")
+            self.assertEqual(arch.guardar(app, [], self.t + "/copia"), {"versao": "1.0-1", "automaticos": []})
+        self.assertEqual(os.listdir(self.t + "/copia"), ["spotify-1.0-1-x86_64.pkg.tar.zst"])
+
+    def test_atualiza_tudo_ou_nada(self):
+        self.assertEqual(arch.interpretar_novidades("linux 6.1-1 -> 6.2-1\n:: aviso\n", "linux\t900\n"), [("linux", "6.1-1", "6.2-1", 900)])
+        self.assertIn("pacman -Su --noconfirm", atualizacoes.comando({f.PACMAN})[3])
+        with mock.patch.object(atualizacoes.shutil, "which", return_value="/usr/bin/checkupdates"), mock.patch.object(atualizacoes, "rodar") as r:
+            atualizacoes.buscar_de_novo()
+        r.assert_not_called()  # baixar a lista sem atualizar em seguida quebra o Arch
+        itens = [atualizacoes.Atualizacao(f.PACMAN, n, n.title(), "1", "2") for n in ("vlc", "gimp")]
+        a = atualizacoes.Andamento(itens)
+        vistos = []
+        for linha in ("faxina:baixar", " vlc-3:3.0-1-x86_64 downloading...", " gimp-3.0-1-any downloading...", "upgrading vlc...", "(2/2) upgrading gimp..."):
+            self.assertTrue(a.ler(linha), linha)
+            vistos.append((a.frase, a.fracao))
+        self.assertEqual([x for x, _ in vistos], ["Preparando", "Baixando 1 de 2", "Baixando 2 de 2", "Instalando Vlc", "Instalando Gimp"])
+        self.assertEqual(vistos, sorted(vistos, key=lambda v: v[1]))
+
+    def test_erros_em_portugues(self):
+        for erro, frase in (("error: failed to init transaction (unable to lock database)", "Outro programa"),
+                            ("error: foo: signature from \"X\" is unknown trust", "chaves"),
+                            ("foo: /usr/bin/x exists in filesystem", "archlinux.org"),
+                            (":: installing icu (76-1) breaks dependency 'libicu.so=75-64' required by foo", "AUR"),
+                            ("error: failed retrieving file 'core.db' from x", "internet")):
+            self.assertIn(frase, f.resumo_erro(resposta(1, erro=erro)))
+
+    def test_hora_da_busca_e_a_de_agora(self):
+        gravar(self.t + "/sync/core.db", "x")
+        os.utime(self.t + "/sync/core.db", (1000, 1000))  # a data do servidor
+        with mock.patch.dict(os.environ, XDG_CACHE_HOME=self.t + "/cache"), mock.patch.object(arch.shutil, "which", return_value="/usr/bin/checkupdates"), \
+                mock.patch.object(f, "rodar", return_value=resposta(2)):
+            self.assertEqual(arch.ultima_busca(), 1000)
+            self.assertEqual(arch.novidades(), [])
+            self.assertLess(abs(time.time() - arch.ultima_busca()), 5)
+
+    def test_pecas_do_xfce(self):
+        gravar(self.t + "/auto/xfsettingsd.desktop", "[Desktop Entry]\nType=Application\nName=Daemon de configurações\nExec=x\n")
+        gravar(self.t + "/auto/notas.desktop", "[Desktop Entry]\nType=Application\nName=Notas\nExec=x\n")
+        self.assertEqual([(i.nome, bool(i.perde)) for i in inicio.listar(self.t + "/nada", self.t + "/auto")], [("Aparência e teclado", True), ("Notas", False)])
+        for nome in ("wrapper-2.0", "nm-applet", "glycin-image-rs", "gpg-agent"):
+            self.assertTrue(processos.protegido(nome), nome)
+
+    def test_reiniciar_depois_do_kernel(self):
+        os.makedirs(self.t + "/modulos/9.9.9-arch1-1")
+        self.assertTrue(arch.falta_reiniciar(self.t + "/modulos"))
+        os.makedirs(f"{self.t}/modulos/{os.uname().release}")
+        self.assertFalse(arch.falta_reiniciar(self.t + "/modulos"))
+        self.assertFalse(arch.falta_reiniciar(self.t + "/nada"))
+
+    def test_repositorios(self):
+        conf = ("[options]\nHoldPkg = pacman\n#[repo-name]\n#Server = ServerName\n#Include = IncludePath\n\n"
+                "#[core-testing]\n#Include = /etc/pacman.d/mirrorlist\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n\n"
+                "[chaotic-aur]\n# comentário\nSigLevel = Never\nServer = https://cdn.exemplo.com/$arch\n\n#[custom]\n#Server = file:///home/x\n")
+        gravar(self.t + "/pacman.conf", conf)
+        with mock.patch.object(arch, "CONFIGURACAO", self.t + "/pacman.conf"):
+            lidos = {r.nome: r for r in repositorios.listar()}
+            self.assertEqual({k: (r.ativo, r.oficial) for k, r in lidos.items()}, {"core": (True, True), "core-testing": (False, True), "chaotic-aur": (True, False)})
+            desligado = repositorios.novo_texto(lidos["chaotic-aur"], False)
+            self.assertIn("#[chaotic-aur]\n# comentário\n#SigLevel = Never\n#Server = https://cdn", desligado)
+            self.assertIn("\n[core]\nInclude", desligado)
+            gravar(self.t + "/pacman.conf", desligado)
+            de_fora = next(r for r in repositorios.listar() if r.nome == "chaotic-aur")
+            self.assertFalse(de_fora.ativo)
+            self.assertEqual(repositorios.novo_texto(de_fora, True), conf)
+            self.assertEqual([(r.nome, r.oficial) for r in repositorios.listar_agrupado()], [("chaotic-aur", False), ("Arch Linux", True)])
+
+    def test_o_proprio_faxina(self):
+        with mock.patch.object(novaversao, "RAIZ", "/usr/share/faxina"), mock.patch.object(novaversao.appimage, "caminho", return_value=""):
+            self.assertEqual(novaversao.forma(), novaversao.PACMAN)
+            self.assertTrue(novaversao.sou_eu(f.App(f.PACMAN, "faxina", "Faxina")))
+            self.pacote("faxina", "0.20.0-1")
+            self.assertEqual(novaversao.versao_do_pacote(), "0.20.0")
+
+
+class Mapa(unittest.TestCase):
+    """As travas da tela Espaço. Cada uma existe para a pessoa não perder nada sem querer."""
+
+    def setUp(self):
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        self.t = os.path.realpath(pasta.name)
+        limpo = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
+        for troca in (mock.patch.dict(os.environ, {**limpo, "HOME": self.t}, clear=True), mock.patch.object(espaco, "rodar", side_effect=self.rodar)):
+            troca.start()
+            self.addCleanup(troca.stop)
+
+    def rodar(self, comando, **_):
+        """Faz o papel do `gio trash`."""
+        self.assertEqual(comando[:2], ["gio", "trash"])
+        c, base = comando[-1], self.t + "/.local/share/Trash"
+        for p in ("files", "info"):
+            os.makedirs(f"{base}/{p}", exist_ok=True)
+        nome = os.path.basename(c)
+        gravar(f"{base}/info/{nome}.trashinfo", f"[Trash Info]\nPath={quote(c)}\nDeletionDate=2026-12-25T10:00:00\n")
+        os.rename(c, f"{base}/files/{nome}")
+        return resposta()
+
+    def copia(self, onde="Vídeos", fim="mp4"):
+        dados = os.urandom(300_000)
+        a, b = f"{self.t}/{onde}/Férias.{fim}", f"{self.t}/{onde}/Férias (cópia).{fim}"
+        gravar(a, dados)
+        gravar(b, dados)
+        return a, b, mapa.certezas_dos_repetidos(repetidos.procurar())
+
+    def test_nao_mexa_esta_travado_na_logica(self):
+        appimage = self.t + "/Downloads/app.AppImage"
+        gravar(appimage, b"\x7fELF" + b"\0" * 4 + b"AI\x02" + b"\0" * 50)
+        for c in ("/etc/hosts", "/usr/bin/env", self.t + "/.config/app/conta.db", self.t + "/snap/app/x.txt", self.t + "/Documentos/.oculto", appimage):
+            if c.startswith(self.t) and c != appimage:
+                gravar(c, "x")
+            self.assertEqual(mapa.avaliar(c, False)[0], mapa.NAO, c)
+            self.assertRaises(f.Falha, mapa.tirar, c)
+            self.assertTrue(os.path.exists(c), c)
+        config.proteger(self.t + "/Fotos")
+        gravar(self.t + "/Fotos/a.jpg", "x")
+        self.assertRaisesRegex(f.Falha, "protegeu", mapa.tirar, self.t + "/Fotos/a.jpg")
+        self.assertEqual(mapa.avaliar(self.t + "/Fotos", True, protegidas=config.protegidas())[0], mapa.NAO)
+        self.assertEqual({i.aviso for i in mapa.olhar_sistema(10**13)}, {mapa.NAO})
+
+    def test_atalho_nao_leva_para_fora(self):
+        os.symlink("/etc", self.t + "/atalho")
+        self.assertRaisesRegex(f.Falha, "pasta pessoal", mapa.tirar, self.t + "/atalho/hosts")
+        self.assertRaisesRegex(f.Falha, "arquivo por arquivo", mapa.tirar, self.t + "/atalho")
+        self.assertTrue(os.path.exists("/etc/hosts"))
+
+    def test_na_duvida_nunca_e_verde(self):
+        for nome in ("linux.iso", "fotos.zip", "programa.deb", "senhas.kdbx", "video.mp4", "sem_final"):
+            self.assertEqual(mapa.avaliar(f"{self.t}/Downloads/{nome}", False)[0], mapa.CONFIRA, nome)
+        self.assertEqual(self.copia("Jogos/dados", "png")[2], {})  # fora das pastas pessoais pode ser peça de um jogo
+        a, b = self.t + "/Downloads/a.dll", self.t + "/Downloads/a (1).dll"
+        gravar(a, "x" * 9)
+        gravar(b, "x" * 9)
+        self.assertIsNone(mapa.certeza_de_copia(b, a, 9))
+
+    def test_copia_e_desfazer(self):
+        a, b, certezas = self.copia()
+        self.assertEqual(list(certezas), [b])
+        self.assertIn("igualzinho a “Férias.mp4”, que continua na mesma pasta", certezas[b].motivo)
+        itens = mapa.olhar(self.t + "/Vídeos", certezas)
+        self.assertEqual({i.nome: i.aviso for i in itens}, {"Férias.mp4": mapa.CONFIRA, "Férias (cópia).mp4": mapa.PODE})
+        self.assertEqual([i.caminho for i in mapa.pode_sair(certezas)], [b])
+        volta = mapa.tirar(b, certezas[b])
+        self.assertFalse(os.path.exists(b))
+        self.assertTrue(os.path.exists(a))
+        self.assertEqual(mapa.pode_sair(certezas), [])
+        espaco.desfazer(volta)
+        self.assertTrue(os.path.exists(b))
+        self.assertEqual(os.listdir(self.t + "/.local/share/Trash/info"), [])
+        self.assertRaisesRegex(f.Falha, "não está mais na lixeira", espaco.desfazer, volta)
+
+    def test_desfazer_nao_passa_por_cima(self):
+        _, b, certezas = self.copia()
+        volta = mapa.tirar(b, certezas[b])
+        gravar(b, "outro")
+        self.assertRaisesRegex(f.Falha, "Já existe", espaco.desfazer, volta)
+        with open(b, encoding="utf-8") as arq:
+            self.assertEqual(arq.read(), "outro")
+
+    def test_confere_de_novo_na_hora(self):
+        a, b, certezas = self.copia()
+        gravar(b, os.urandom(300_000))
+        self.assertRaisesRegex(f.Falha, "mudou depois da busca", mapa.tirar, b, certezas[b])
+        self.assertEqual(mapa.pode_sair(certezas), [])
+        a, b, certezas = self.copia("Imagens", "jpg")
+        os.unlink(a)
+        self.assertRaisesRegex(f.Falha, "outra cópia", mapa.tirar, b, certezas[b])
+        self.assertTrue(os.path.exists(b))
+        gravar(a, "x")
+        vista = mapa.marca(a)
+        gravar(a, "xy")
+        self.assertRaisesRegex(f.Falha, "depois que você abriu", mapa.tirar, a, None, vista)
+
+    def test_sempre_sobra_uma(self):
+        dados = os.urandom(300_000)
+        nomes = [f"{self.t}/{p}" for p in ("Downloads/f.jpg", "Downloads/f (1).jpg", "Imagens/f.jpg")]
+        for c in nomes:
+            gravar(c, dados)
+        cruzadas = {nomes[0]: mapa.certeza_de_copia(nomes[0], nomes[1], 300_000), nomes[1]: mapa.certeza_de_copia(nomes[1], nomes[0], 300_000),
+                    nomes[2]: mapa.certeza_de_copia(nomes[2], nomes[0], 300_000)}
+        for c, certeza in cruzadas.items():
+            try:
+                mapa.tirar(c, certeza)
+            except f.Falha:
+                pass
+        self.assertTrue(any(os.path.exists(c) for c in nomes))
+        juntas = mapa.somar_certezas({nomes[1]: cruzadas[nomes[1]]}, {nomes[0]: cruzadas[nomes[0]]})
+        self.assertEqual(list(juntas), [nomes[0]])
+        self.assertEqual(mapa.sem_ele(juntas, nomes[1]), {})
+
+    def test_instalador_de_programa_que_saiu(self):
+        c = self.t + "/Downloads/x.deb"
+        gravar(c, "x")
+        r = espaco.Retrato(esquecidos=[espaco.Arquivo(c, 1, "", instalado=True)])
+        certezas = mapa.certezas_do_retrato(r)
+        self.assertEqual(mapa.avaliar(c, False, certezas)[0], mapa.PODE)
+        with mock.patch.object(espaco, "deb_instalado", return_value=False):
+            self.assertRaisesRegex(f.Falha, "não está mais no computador", mapa.tirar, c, certezas[c])
+        with mock.patch.object(espaco, "deb_instalado", return_value=True):
+            mapa.tirar(c, certezas[c])
+        self.assertFalse(os.path.exists(c))
+
+    def test_pasta_inteira_nunca(self):
+        gravar(self.t + "/Vídeos/Filmes/a.mkv", "x")
+        self.assertRaisesRegex(f.Falha, "nunca uma pasta inteira", mapa.tirar, self.t + "/Vídeos/Filmes")
+
+    def test_olhar_junta_os_menores_e_esconde_os_dados_dos_programas(self):
+        for n in range(20):
+            gravar(f"{self.t}/Vídeos/{n:02}.mp4", b"x" * (400_000 if n < 5 else 5000))
+        itens = mapa.olhar(self.t + "/Vídeos")
+        self.assertLessEqual(len(itens), mapa.MAXIMO + 1)
+        menores = next(i for i in itens if i.nome == "Itens menores")
+        self.assertTrue(menores.pasta)
+        gravar(self.t + "/.config/x", b"x" * 9000)
+        gravar(self.t + "/solto.txt", b"x" * 9000)
+        casa = mapa.abrir_parte(mapa.SEUS, 0)
+        self.assertEqual({i.nome: i.aviso for i in casa}, {"solto.txt": mapa.CONFIRA, "Dados dos programas": mapa.NAO})
+
+    def test_lembra_so_os_totais(self):
+        self.assertIsNone(mapa.lembrar())
+        mapa.guardar(espaco.Retrato(100, 40, [("Vídeos", 60)], grandes=[espaco.Arquivo("/x/segredo.mp4", 1, "")]))
+        r, quando = mapa.lembrar()
+        self.assertEqual((r.total, r.livre, r.partes), (100, 40, [("Vídeos", 60)]))
+        self.assertLess(time.time() - quando, 5)
+        with open(mapa.arquivo(), encoding="utf-8") as arq:
+            self.assertNotIn("segredo", arq.read())
+        gravar(mapa.arquivo(), '{"total": 1}')
+        self.assertIsNone(mapa.lembrar())
+
+    def test_blocos_cobrem_tudo_sem_sair_da_tela(self):
+        tamanhos = [48, 44, 17, 14, 12, 9, 0.001]
+        caixas = mapa.repartir(tamanhos, 800, 400)
+        self.assertAlmostEqual(sum(w * h for _, _, w, h in caixas), 800 * 400, places=3)
+        for (x, y, w, h), t in zip(caixas, tamanhos):
+            self.assertAlmostEqual(w * h, t * 320000 / sum(tamanhos), places=3)
+            self.assertTrue(x >= 0 and y >= 0 and x + w <= 800.01 and y + h <= 400.01)
+        self.assertEqual(mapa.repartir([1, 2], 0, 100), [(0, 0, 0, 0)] * 2)
+
+
+class Confirmacao(unittest.TestCase):
+    def test_toda_tela_que_apaga_pergunta_antes(self):
+        """A função que apaga só pode ser chamada de dentro de um `perguntar` ou da revisão, que lista item por item."""
+        raiz = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "faxina")
+
+        def ler(nome):
+            with open(os.path.join(raiz, nome), encoding="utf-8") as arq:
+                return arq.read()
+        for nome, chamada, guarda in (("tela_espaco.py", "self.apagar(itens, depois)", "self.janela.perguntar("), ("tela_instalar.py", "self.instalar(a, plano)", "self.cabeca("), ("tela_repetidos.py", "self.mandar(escolhidas)", "self.janela.perguntar("),
+                                      ("tela_triturador.py", "self.triturar(plano, quantos_)", "janela_de_revisao("), ("telas.py", "self.limpar(grupos, soma)", "janela_de_revisao("),
+                                      ("telas.py", "self.apagar_backup(b)", "self.janela.perguntar(")):
+            s = ler(nome)
+            self.assertEqual(s.count(chamada), 1, chamada)
+            antes = s[:s.index(chamada)]
+            self.assertIn(guarda, antes[antes.rindex("    def "):], chamada)
+        for nome in os.listdir(raiz):
+            if nome.startswith("tela") and nome.endswith(".py"):
+                self.assertNotIn("para_lixeira(", ler(nome), nome)
+
+
 class Espaco(unittest.TestCase):
     def test_retrato_e_esquecidos(self):
         with tempfile.TemporaryDirectory() as t:
@@ -1692,6 +2215,67 @@ class Lentidao(unittest.TestCase):
         self.assertEqual(lentidao.pressao(""), 0)
 
 
+class Vistos(ComPastaPropria):
+    def olhar(self, *nomes, erros=(), dias=0):
+        with mock.patch.object(vistos.time, "time", return_value=10**9 + dias * 86400):
+            apps, _ = vistos.marcar([f.App(f.DEB, n, n) for n in nomes], erros)
+        return {a.nome for a in apps if a.novo_desde}
+
+    def test_na_primeira_vez_nada_e_novo(self):
+        self.assertEqual(self.olhar("a", "b"), set())
+        self.assertEqual(self.olhar("a", "b"), set())
+
+    def test_novo_por_sete_dias(self):
+        self.olhar("a")
+        self.assertEqual(self.olhar("a", "b"), {"b"})
+        self.assertEqual(self.olhar("a", "b", dias=6), {"b"})
+        self.assertEqual(self.olhar("a", "b", dias=7), set())
+
+    def test_removido_e_instalado_de_novo_volta_a_ser_novo(self):
+        self.olhar("a", "b")
+        self.olhar("a")
+        self.assertEqual(self.olhar("a", "b"), {"b"})
+
+    def test_uma_lista_com_defeito_nao_faz_tudo_parecer_novo(self):
+        self.olhar("a", "b")
+        self.olhar("a", erros=["Flatpak: falhou"])
+        self.assertEqual(self.olhar("a", "b"), set())
+
+    def test_primeira_vez_com_defeito_nao_conta(self):
+        self.olhar("a", erros=["Flatpak: falhou"])
+        self.assertEqual(self.olhar("a", "b"), set())
+
+    def test_lista_ilegivel_recomeca(self):
+        gravar(vistos.arquivo(), "{")
+        self.assertEqual(self.olhar("a"), set())
+        self.assertEqual(self.olhar("a", "b"), {"b"})
+
+
+class AtalhoDoAppImage(ComPastaPropria):
+    def test_liga_e_desliga(self):
+        caminho = os.path.join(self.t, 'Meus 100% "legais"', "Faxina $1.AppImage")
+        with mock.patch.dict(os.environ, FAXINA_APPIMAGE="1", APPIMAGE=caminho):
+            self.assertFalse(appimage.no_menu())
+            appimage.por_no_menu()
+            self.assertTrue(appimage.no_menu())
+            atalho = appimage.da_conta("applications", "local.faxina.Faxina.desktop")
+            from gi.repository import GLib
+            ficha = GLib.KeyFile()
+            ficha.load_from_file(atalho, 0)
+            _, partes = GLib.shell_parse_argv(ficha.get_string("Desktop Entry", "Exec").replace("%%", "%"))
+            self.assertEqual(partes, [caminho])
+            self.assertTrue(all(os.path.isfile(d) for _, d in appimage.icones()))
+            appimage.tirar_do_menu()
+            self.assertFalse(any(os.path.exists(c) for c in (atalho, *(d for _, d in appimage.icones()))))
+
+    def test_nao_apaga_o_atalho_de_outro_faxina(self):
+        atalho = appimage.da_conta("applications", "local.faxina.Faxina.desktop")
+        gravar(atalho, "[Desktop Entry]\nExec=/usr/bin/python3 /outro/faxina.py\n")
+        with mock.patch.dict(os.environ, FAXINA_APPIMAGE="1", APPIMAGE="/x/Faxina.AppImage"):
+            appimage.tirar_do_menu()
+        self.assertTrue(os.path.exists(atalho))
+
+
 class Icones(unittest.TestCase):
     def test_o_arquivo_junto_tem_todos_e_iguais(self):
         """Falhou? Rode ferramentas/juntar-icones.sh."""
@@ -1787,11 +2371,13 @@ class NovaVersao(ComPastaPropria):
         with mock.patch.object(novaversao, "API", "http://127.0.0.1:1/"):
             self.assertRaisesRegex(f.Falha, "internet", novaversao.procurar)
 
-    def test_uma_vez_por_dia_e_so_se_a_pessoa_quiser(self):
+    def test_uma_vez_por_hora_e_so_se_a_pessoa_quiser(self):
         self.assertTrue(novaversao.esta_na_hora())
         novaversao.lembrar(novaversao.Lancamento("99.0.0", {}))
         self.assertEqual((novaversao.lembrada()[0], novaversao.esta_na_hora()), ("99.0.0", False))
-        config.mudar(versao_quando=time.time() - 86400)
+        config.mudar(versao_quando=time.time() - 3500)
+        self.assertFalse(novaversao.esta_na_hora())
+        config.mudar(versao_quando=time.time() - 3700)
         self.assertTrue(novaversao.esta_na_hora())
         config.mudar(versao_quando=time.time() + 10**7)  # o relógio estava adiantado
         self.assertTrue(novaversao.esta_na_hora())

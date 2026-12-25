@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Procura e instala atualizações do apt, do dnf5, do Flatpak e do Snap. Não depende do GTK."""
+"""Procura e instala atualizações do apt, do dnf5, do pacman, do Flatpak e do Snap. Não depende do GTK."""
 
 import glob
 import os
@@ -7,8 +7,8 @@ import re
 import shutil
 from dataclasses import dataclass, field
 
-from . import fontes
-from .fontes import DEB, FLATPAK, RPM, SNAP, Cancelado, Falha, resumo_erro, rodar, rodar_vivo, tamanho_em_bytes
+from . import arch, fontes
+from .fontes import DEB, FLATPAK, PACMAN, RPM, SNAP, Cancelado, Falha, resumo_erro, rodar, rodar_vivo, tamanho_em_bytes
 
 # `upgrade` nunca remove pacotes; o que exigiria remoção fica de fora.
 APT = ["apt-get", "-o", "Debug::NoLocking=1", "upgrade", "--with-new-pkgs"]
@@ -19,6 +19,7 @@ ATUALIZAR = {
           "/usr/bin/apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o APT::Status-Fd=1 "
           "upgrade --with-new-pkgs -y || r=1"),
     RPM: "echo faxina:baixar; /usr/bin/dnf5 upgrade -y || r=1",
+    PACMAN: arch.ATUALIZAR,
     SNAP: "echo faxina:snap; /usr/bin/snap refresh || r=1",
 }
 
@@ -123,7 +124,7 @@ def interpretar_snap(saida):
 def procurar(apps=()):
     """`apps` são os aplicativos já listados, para mostrar nome e ícone conhecidos."""
     b = Busca(quando=ultima_busca())
-    if shutil.which("apt-get"):
+    if fontes.base_debian():
         r = rodar([APT[0], "-s", *APT[1:]], tempo=120)
         if r.returncode == 0:
             b.itens += interpretar_apt(r.stdout, rodar([APT[0], "--print-uris", "-y", *APT[1:]], tempo=120).stdout)
@@ -135,6 +136,12 @@ def procurar(apps=()):
             b.itens += interpretar_dnf(r.stdout)
         elif r.returncode != 0:
             b.erros.append("dnf5: " + resumo_erro(r))
+    if fontes.base_arch():
+        try:
+            b.itens += [Atualizacao(PACMAN, nome, nome, de, para, peso) for nome, de, para, peso in arch.novidades()]
+            b.quando = arch.ultima_busca()
+        except (Falha, OSError) as e:
+            b.erros.append(f"pacman: {e}")
     if shutil.which("flatpak"):
         instalados = {}
         for linha in rodar(["flatpak", "list", "--app", "--columns=application,name,version"]).stdout.splitlines():
@@ -170,10 +177,16 @@ def ultima_busca():
     if fontes.base_debian():
         # Vale o primeiro que existir: os outros também mudam quando se instala um programa.
         return next(horas(("/var/lib/apt/periodic/update-success-stamp", "/var/cache/apt/pkgcache.bin", "/var/lib/apt/lists")), 0.0)
+    if fontes.base_arch():
+        return arch.ultima_busca()
     return max(horas(["/var/cache/libdnf5", *glob.glob("/var/cache/libdnf5/*")]), default=0.0)
 
 
 def buscar_de_novo():
+    if fontes.base_arch():
+        if not shutil.which("checkupdates"):
+            raise Falha("Para procurar novidades sem mexer no sistema, falta o pacman-contrib. Abra o Terminal e rode: sudo pacman -S pacman-contrib")
+        return  # a própria busca já baixa a lista, sem senha
     partes = []
     if fontes.base_debian():
         partes.append("/usr/bin/apt-get -o DPkg::Lock::Timeout=60 update")
@@ -205,7 +218,9 @@ class Andamento:
 
     def __init__(self, itens):
         tipos = {i.tipo for i in itens}
-        sistema = DEB in tipos or RPM in tipos
+        sistema = bool(tipos & set(fontes.SISTEMA))
+        self.pacotes = max(1, sum(i.tipo == PACMAN for i in itens))
+        self.baixados = self.partes = 0
         self.fases = [f for f in self.PESOS if (sistema if f in ("baixar", "instalar") else f in tipos)]
         self.nomes = {i.id.split(":")[0]: i.nome for i in itens}
         self.flatpaks = max(1, sum(i.tipo == FLATPAK for i in itens))
@@ -247,9 +262,18 @@ class Andamento:
             parte = (max(0, int(m[1]) - 1) + min(100, int(m[3])) / 100) / max(1, int(m[2]))
             self.ir("baixar", parte, f"Baixando {m[1]} de {m[2]}")
             return True
-        if self.atual == "flatpak" and (m := re.match(r"(?:Installing|Updating) (?:(?:app|runtime)/)?([\w.-]+)", linha)):
-            self.ir("flatpak", self.vistos / self.flatpaks, f"Atualizando {self.nomes.get(m[1], 'partes comuns dos Flatpaks')}")
+        if self.atual in ("baixar", "instalar") and (m := re.match(r"\s*(\S+)-[^-\s]+-[^-\s]+-[^-\s]+ downloading\.\.\.", linha)):
+            self.baixados += 1
+            self.ir("baixar", self.baixados / self.pacotes, f"Baixando {min(self.baixados, self.pacotes)} de {self.pacotes}")
+            return True
+        if m := re.match(r"(?:\(\s*(\d{1,9})/(\d{1,9})\)\s*)?(upgrading|installing|reinstalling|downgrading|removing) (\S+?)\.\.\.", linha):
             self.vistos += 1
+            parte = int(m[1]) / max(1, int(m[2])) if m[1] else self.vistos / self.pacotes
+            self.ir("instalar", min(parte, 0.95), f"Instalando {self.nomes.get(m[4], m[4])}")
+            return True
+        if self.atual == "flatpak" and (m := re.match(r"(?:Installing|Updating) (?:(?:app|runtime)/)?([\w.-]+)", linha)):
+            self.ir("flatpak", self.partes / self.flatpaks, f"Atualizando {self.nomes.get(m[1], 'partes comuns dos Flatpaks')}")
+            self.partes += 1
         return False
 
 

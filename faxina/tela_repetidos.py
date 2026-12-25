@@ -124,6 +124,14 @@ class Repetidos(Gtk.Box):
     def abrir(self, _botao, caminho):
         Gtk.FileLauncher(file=Gio.File.new_for_path(caminho)).open_containing_folder(self.janela, None, None)
 
+    def esquecer(self, caminhos):
+        """Tira da lista o que foi apagado, aqui ou em outra aba."""
+        if self.lendo or not any(c.caminho in caminhos for g in self.grupos for c in g.copias):
+            return
+        for g in self.grupos:
+            g.copias = [c for c in g.copias if c.caminho not in caminhos]
+        self.mostrar([g for g in self.grupos if len(g.copias) > 1], None)
+
     # ----- escolha -----
 
     def ao_marcar(self, caixa, grupo):
@@ -161,7 +169,7 @@ class Repetidos(Gtk.Box):
 
     def mandar(self, escolhidas):
         self.janela.trabalhar(True)
-        por_grupo = {}
+        por_grupo, voltas = {}, []
         for g, copia in escolhidas:
             por_grupo.setdefault(id(g), (g, []))[1].append(copia.caminho)
 
@@ -175,13 +183,11 @@ class Repetidos(Gtk.Box):
             soma = sum(g.tamanho for g, copia in escolhidas if copia.caminho in foram)
             if apagados:
                 n = "1 cópia" if len(apagados) == 1 else f"{len(apagados)} cópias"
-                self.janela.avisar(f"{n} na lixeira. O espaço volta quando ela for esvaziada")
+                self.janela.avisar(f"{n} na lixeira", "Desfazer" if len(voltas) == len(apagados) else "",
+                                   lambda: self.janela.telas["espaco"].desfazer(voltas))
                 self.janela.registrar(historico.LIXEIRA, f"Mandou {n} para a lixeira", f"{tamanho(soma)} em arquivos repetidos",
                                       [curto(c) for c in apagados])
-                self.janela.telas["limpeza"].carregar()
             if ficaram:
                 self.janela.mostrar_erro("Alguns arquivos ficaram", "\n".join(ficaram[:10]))
-            for g in self.grupos:
-                g.copias = [c for c in g.copias if c.caminho not in foram]
-            self.mostrar([g for g in self.grupos if len(g.copias) > 1], None)
-        em_segundo_plano(lambda: repetidos.apagar(list(por_grupo.values())), pronto)
+            self.janela.telas["espaco"].depois_de_mudar(foram)
+        em_segundo_plano(lambda: repetidos.apagar(list(por_grupo.values()), voltas), pronto)

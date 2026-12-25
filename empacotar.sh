@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Testa, monta o pacote .deb (Ubuntu/Debian) ou .rpm (Fedora com DNF5) em dist/ e instala neste computador.
+# Testa, monta o pacote .deb (Ubuntu/Debian) .rpm (Fedora com DNF5) ou .pkg.tar.zst (Arch) em dist/ e instala neste computador.
 # Com --so-montar, para depois de criar o pacote. O registro fica em empacotamento.log.
 set -Eeuo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 exec > >(tee empacotamento.log) 2>&1
 trap 'echo; echo "RESULTADO: FALHOU na linha $LINENO. O registro está em $PWD/empacotamento.log"; sleep 0.3' ERR
-if command -v apt-get >/dev/null && command -v dpkg-query >/dev/null; then
+if ls -d /var/lib/pacman/local/filesystem-[0-9]* >/dev/null 2>&1; then
+  FAMILIA=pacman
+  command -v makepkg >/dev/null && command -v fakeroot >/dev/null || { echo "Para montar o pacote, instale: sudo pacman -S --needed base-devel"; false; }
+elif command -v apt-get >/dev/null && command -v dpkg-query >/dev/null; then
   FAMILIA=deb
 elif command -v dnf5 >/dev/null && command -v rpm >/dev/null; then
   FAMILIA=rpm
   command -v rpmbuild >/dev/null || { echo "Para montar o .rpm, instale: sudo dnf5 install rpm-build"; false; }
 else
-  echo "O Faxina é feito para Ubuntu, Debian (e derivados) ou Fedora com DNF5."
+  echo "O Faxina é feito para Ubuntu, Debian (e derivados), Fedora com DNF5 ou Arch."
   false
 fi
 if [ "$(id -u)" = 0 ] && [ "${1:-}" != --so-montar ]; then echo "Rode sem sudo. O script pede a senha só para instalar."; false; fi
@@ -41,7 +44,8 @@ Type=Application
 Name=Faxina
 GenericName=Limpeza do sistema
 Comment=Limpar o sistema e remover aplicativos
-Exec=/usr/bin/faxina
+Exec=/usr/bin/faxina %f
+MimeType=application/vnd.debian.binary-package;application/x-deb;application/x-rpm;application/x-redhat-package-manager;application/x-alpm-package;application/vnd.appimage;application/x-iso9660-appimage;application/vnd.flatpak;application/vnd.flatpak.ref;application/vnd.snap;
 Icon=local.faxina.Faxina
 Categories=System;Utility;
 Keywords=desinstalar;remover;aplicativos;limpeza;
@@ -57,7 +61,7 @@ cat > "$R/DEBIAN/control" <<FIM
 Package: faxina
 Version: $VERSAO
 Architecture: all
-Maintainer: Juscelino <faxina@localhost>
+Maintainer: bezkyn <faxina@localhost>
 Installed-Size: $(du -sk "$R/usr" | cut -f1)
 Depends: python3 (>= 3.12), python3-gi, gir1.2-gtk-4.0 (>= 4.14), gir1.2-adw-1 (>= 1.5), libglib2.0-bin, pkexec, qpdf, ca-certificates
 Section: utils
@@ -67,7 +71,40 @@ Description: Limpeza do sistema e remoção de aplicativos
  AppImage e controla inicialização, processos, serviços e repositórios.
 FIM
 mkdir -p dist
-if [ "$FAMILIA" = rpm ]; then
+if [ "$FAMILIA" = pacman ]; then
+  rm -rf "$R/DEBIAN"
+  cat > "$OBRA/faxina.install" <<'FIM'
+post_remove() {
+  rm -rf /usr/share/faxina/__pycache__ /usr/share/faxina/faxina/__pycache__
+  rmdir /usr/share/faxina/faxina /usr/share/faxina 2>/dev/null || true
+}
+FIM
+  cat > "$OBRA/PKGBUILD" <<FIM
+pkgname=faxina
+pkgver=$VERSAO
+pkgrel=1
+pkgdesc='Limpeza do sistema e remoção de aplicativos'
+arch=(any)
+url='https://github.com/bezkyn/Faxina'
+license=(MIT)
+depends=('python>=3.12' python-gobject 'gtk4>=4.14' 'libadwaita>=1.5' glib2 polkit qpdf ca-certificates pacman-contrib fakeroot)
+install=faxina.install
+options=(!strip !debug)
+package() {
+  cp -a "\$startdir/raiz/usr" "\$pkgdir/"
+  install -Dm 644 "\$startdir/raiz/usr/share/doc/faxina/copyright" "\$pkgdir/usr/share/licenses/faxina/LICENSE"
+}
+FIM
+  MONTAR=(env "PKGDEST=$OBRA" PKGEXT=.pkg.tar.zst makepkg -d --noconfirm)
+  # O makepkg se recusa a rodar como administrador, e no GitHub só existe ele.
+  if [ "$(id -u)" = 0 ]; then chown -R nobody "$OBRA"; MONTAR=(runuser -u nobody -- env "HOME=$OBRA" "${MONTAR[@]:1}"); fi
+  (cd "$OBRA" && "${MONTAR[@]}")
+  PACOTE="dist/faxina-${VERSAO}-1-any.pkg.tar.zst"
+  cp "$OBRA/faxina-${VERSAO}-1-any.pkg.tar.zst" "$PACOTE"
+  if [ "${1:-}" = --so-montar ]; then echo; echo "RESULTADO: PACOTE PRONTO em $PWD/$PACOTE"; exit 0; fi
+  echo "== Instalando (pede a senha)"
+  sudo pacman -U --noconfirm "$PACOTE"
+elif [ "$FAMILIA" = rpm ]; then
   rm -rf "$R/DEBIAN"
   TOP="$OBRA/rpmbuild"
   mkdir -p "$TOP"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS,tmp}

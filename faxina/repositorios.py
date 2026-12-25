@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Lê os repositórios do apt e do dnf5 (.repo) e liga ou desliga os de terceiros. Não depende do GTK."""
+"""Lê os repositórios do apt, do dnf5 (.repo) e do pacman e liga ou desliga os de terceiros. Não depende do GTK."""
 
 import glob
 import hashlib
@@ -9,7 +9,7 @@ import subprocess
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from . import fontes
+from . import arch, fontes
 from .fontes import Cancelado, Falha, resumo_erro
 
 OFICIAIS = ("ubuntu.com", "zorinos.com", "zorin.com", "debian.org", "linuxmint.com", "pop-os.org", "system76.com", "elementary.io", "neon.kde.org", "fedoraproject.org")
@@ -153,6 +153,17 @@ def interpretar_repo(texto, arquivo):
     return achados
 
 
+def interpretar_pacman(texto, arquivo):
+    achados = []
+    for n, (nome, ativo, _, endereco) in enumerate(arch.secoes(texto)):
+        try:
+            maquina = urlsplit(endereco).hostname or ""
+        except ValueError:
+            maquina = ""
+        achados.append(Repositorio(arquivo, n, nome, maquina or "Servidores escolhidos pelo sistema", nome, ativo, arch.oficial(nome), texto))
+    return achados
+
+
 def pasta_padrao():
     if fontes.base_debian():
         return PASTA
@@ -161,6 +172,13 @@ def pasta_padrao():
 
 def listar(pasta=None):
     padrao = pasta is None
+    if padrao and fontes.base_arch():
+        try:
+            with open(arch.CONFIGURACAO, encoding="utf-8", newline="") as arq:
+                achados = interpretar_pacman(arq.read(), arch.CONFIGURACAO)
+        except (OSError, UnicodeError):
+            return []
+        return sorted(achados, key=lambda r: (r.oficial, r.nome.casefold()))
     pasta = pasta_padrao() if padrao else pasta
     achados = []
     esc = glob.escape(pasta)
@@ -197,6 +215,8 @@ def listar(pasta=None):
 def familia(repo):
     if repo.endereco == "cdrom":
         return "Disco de instalação"
+    if repo.arquivo == arch.CONFIGURACAO:
+        return next((n for x, n in (("endeavouros", "EndeavourOS"), ("cachyos", "CachyOS"), ("garuda", "Garuda")) if repo.nome.startswith(x)), "Arch Linux")
     onde = f"{repo.nome} {repo.endereco}".casefold()
     if "rpm fusion" in onde or "rpmfusion" in onde:
         return "RPM Fusion"
@@ -239,6 +259,8 @@ def listar_agrupado(pasta=None):
 
 
 def novo_texto(repo, ligar):
+    if repo.arquivo == arch.CONFIGURACAO:
+        return arch.alternar_secao(repo.original, repo.posicao, ligar)
     linhas = repo.original.splitlines(keepends=True)
     if repo.arquivo.endswith(".list"):
         linha = linhas[repo.posicao]

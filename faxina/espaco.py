@@ -7,8 +7,9 @@ import re
 import shutil
 import time
 from dataclasses import dataclass, field
+from urllib.parse import unquote
 
-from . import config, limpeza
+from . import arch, config, limpeza
 from .fontes import Falha, e_appimage, resumo_erro, rodar
 
 GRANDE = 100 * 10**6
@@ -21,6 +22,8 @@ class Arquivo:
     caminho: str
     tamanho: int
     detalhe: str
+    original: str = ""  # se for uma cópia idêntica, a que fica
+    instalado: bool = False  # instalador de um programa que já está aqui
 
 
 @dataclass
@@ -37,9 +40,9 @@ def casa():
     return os.path.expanduser("~")
 
 
-def pastas_do_usuario():
+def pastas_do_usuario(padrao=None):
     """Vídeos, Downloads etc., nos nomes que o sistema usa."""
-    padrao = {"VIDEOS": "Vídeos", "PICTURES": "Imagens", "MUSIC": "Músicas", "DOWNLOAD": "Downloads"}
+    padrao = padrao or {"VIDEOS": "Vídeos", "PICTURES": "Imagens", "MUSIC": "Músicas", "DOWNLOAD": "Downloads"}
     achadas = {k: os.path.join(casa(), v) for k, v in padrao.items()}
     arquivo = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(casa(), ".config"), "user-dirs.dirs")
     try:
@@ -123,7 +126,7 @@ def repetidos(arquivos):
 
 def deb_instalado(caminho):
     """Só vale se a versão instalada for a mesma ou mais nova: o arquivo pode ser justamente a atualização."""
-    r = rodar(["dpkg-deb", "-f", caminho, "Package", "Version"])
+    r = rodar(["/usr/bin/dpkg-deb", "-f", caminho, "Package", "Version"])
     campos = dict(x.split(": ", 1) for x in r.stdout.splitlines() if ": " in x)
     pacote, versao = campos.get("Package", ""), campos.get("Version", "")
     if r.returncode != 0 or not re.fullmatch(r"[a-z0-9][a-z0-9.+-]+", pacote):
@@ -219,6 +222,16 @@ def rpm_instalado(caminho):
     return any(comparar_evr(v, evr) >= 0 for v in versoes)
 
 
+def pacote_instalado(caminho):
+    """É o instalador de um programa que já está aqui, na mesma versão ou em uma mais nova?"""
+    nome = caminho.lower()
+    if nome.endswith(".deb"):
+        return deb_instalado(caminho)
+    if nome.endswith(".rpm"):
+        return rpm_instalado(caminho)
+    return bool(arch.FIM_DE_PACOTE.search(nome)) and arch.ja_instalado(caminho)
+
+
 def esquecidos(pasta, agora=None):
     """Itens de Downloads que provavelmente não fazem mais falta."""
     agora, arquivos = agora or time.time(), []
@@ -235,11 +248,9 @@ def esquecidos(pasta, agora=None):
     copias, achados = repetidos([(c, t) for c, t, _ in arquivos]), []
     for c, t, quando in arquivos:
         if c in copias:
-            achados.append(Arquivo(c, t, f"Cópia idêntica de {os.path.basename(copias[c])}"))
-        elif c.lower().endswith(".deb") and deb_instalado(c):
-            achados.append(Arquivo(c, t, "O programa já está instalado"))
-        elif c.lower().endswith(".rpm") and rpm_instalado(c):
-            achados.append(Arquivo(c, t, "O programa já está instalado"))
+            achados.append(Arquivo(c, t, f"Cópia idêntica de {os.path.basename(copias[c])}", copias[c]))
+        elif pacote_instalado(c):
+            achados.append(Arquivo(c, t, "O programa já está instalado", instalado=True))
         elif agora - quando > ANTIGO and t >= 10**6 and not e_appimage(c):
             achados.append(Arquivo(c, t, "Baixado " + ha_quanto(agora - quando)))
     return sorted(achados, key=lambda a: -a.tamanho)
@@ -285,11 +296,48 @@ def retratar():
     return r
 
 
+# ----- lixeira -----
+
+def anotados_na_lixeira():
+    try:
+        return set(os.listdir(os.path.join(limpeza.pasta_lixeira(), "info")))
+    except OSError:
+        return set()
+
+
+def de_onde(nome):
+    """O lugar em que o arquivo estava, segundo a anotação da lixeira."""
+    try:
+        with open(os.path.join(limpeza.pasta_lixeira(), "info", nome), encoding="utf-8") as arq:
+            return next((unquote(x[5:].rstrip("\n")) for x in arq if x.startswith("Path=")), "")
+    except (OSError, ValueError):
+        return ""
+
+
+def desfazer(volta):
+    """Traz o arquivo de volta para onde estava. `volta` é o que `para_lixeira` devolveu."""
+    nome, caminho = volta
+    guardado = os.path.join(limpeza.pasta_lixeira(), "files", nome.removesuffix(".trashinfo"))
+    if de_onde(nome) != caminho or not os.path.lexists(guardado):
+        raise Falha("Ele não está mais na lixeira.")
+    if os.path.lexists(caminho):
+        raise Falha("Já existe outro arquivo com o mesmo nome naquela pasta. O seu continua na lixeira.")
+    try:
+        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        os.rename(guardado, caminho)
+        os.unlink(os.path.join(limpeza.pasta_lixeira(), "info", nome))
+    except OSError as e:
+        raise Falha("Não deu para trazer de volta por aqui. Abra a lixeira e restaure por lá.") from e
+
+
 def para_lixeira(caminho):
+    """Devolve o que `desfazer` precisa, ou None se só der para restaurar pela lixeira."""
     if not (os.path.realpath(os.path.dirname(caminho)) + os.sep).startswith(os.path.realpath(casa()) + os.sep):
         raise Falha("Só dá para apagar arquivos da sua pasta pessoal.")
     if limpeza.e_protegido(caminho, config.protegidas()):
         raise Falha("Este arquivo está em uma pasta protegida nas Preferências.")
+    antes = anotados_na_lixeira()
     r = rodar(["gio", "trash", "--", caminho], tempo=600)
     if os.path.lexists(caminho):
         raise Falha(resumo_erro(r))
+    return next(((n, caminho) for n in anotados_na_lixeira() - antes if de_onde(n) == caminho), None)
