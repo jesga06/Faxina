@@ -87,6 +87,8 @@ Tudo o que está instalado, venha de onde vier. Na lixeirinha, você remove com 
 
 ![Remover com backup](imagens/remover.png)
 
+Se for uma ferramenta que veio com o sistema, como a loja ou o terminal, o Faxina explica o que vai deixar de funcionar, e o botão só libera depois que você confirmar que entendeu. O que é essencial ele não remove.
+
 Para trazer de volta, use o botão **Backups**, no alto da lista, ou a tela **Histórico**.
 
 ## Inicialização

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Procura e instala atualizações do apt, do dnf5, do Flatpak e do Snap. Não depende do GTK."""
 
+import glob
 import os
 import re
 import shutil
@@ -160,16 +161,16 @@ def procurar(apps=()):
 
 def ultima_busca():
     """Quando o sistema baixou a lista de novidades pela última vez."""
-    import glob
-    horas = []
-    caminhos = ["/var/lib/apt/periodic/update-success-stamp", "/var/cache/apt/pkgcache.bin", "/var/lib/apt/lists",
-                "/var/cache/libdnf5", *glob.glob("/var/cache/libdnf5/*")]
-    for c in caminhos:
-        try:
-            horas.append(os.stat(c).st_mtime)
-        except OSError:
-            pass
-    return max(horas) if horas else 0.0
+    def horas(caminhos):
+        for c in caminhos:
+            try:
+                yield os.stat(c).st_mtime
+            except OSError:
+                pass
+    if fontes.base_debian():
+        # Vale o primeiro que existir: os outros também mudam quando se instala um programa.
+        return next(horas(("/var/lib/apt/periodic/update-success-stamp", "/var/cache/apt/pkgcache.bin", "/var/lib/apt/lists")), 0.0)
+    return max(horas(["/var/cache/libdnf5", *glob.glob("/var/cache/libdnf5/*")]), default=0.0)
 
 
 def buscar_de_novo():

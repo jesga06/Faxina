@@ -80,7 +80,7 @@ As imagens usam dados de exemplo.
 Funciona no **Ubuntu 24.04** ou mais novo, **Zorin OS 18**, **Linux Mint 22**, **Debian 13** e **Fedora** (com DNF5).
 
 1. Baixe o [**faxina.deb**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.deb) (Ubuntu/Debian) ou o [**faxina.rpm**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.rpm) (Fedora).
-2. Dê dois cliques no arquivo e clique em Instalar.
+2. Dê dois cliques no arquivo e clique em Instalar. No Fedora, use o comando logo abaixo.
 3. Abra o Faxina pelo menu de aplicativos.
 
 Pelo terminal também dá:

@@ -219,7 +219,7 @@ class Janela(Adw.ApplicationWindow):
             dialogo.connect("response", lambda *_: depois())
         dialogo.present(self)
 
-    def perguntar(self, titulo, corpo, acao, fazer, extra=None, desistir=None, perigo=True, recusar="Cancelar"):
+    def perguntar(self, titulo, corpo, acao, fazer, extra=None, desistir=None, perigo=True, recusar="Cancelar", trava=None):
         dialogo = Adw.AlertDialog(heading=titulo, body=corpo)
         if extra:
             dialogo.set_extra_child(extra)
@@ -227,6 +227,9 @@ class Janela(Adw.ApplicationWindow):
         dialogo.add_response("fazer", acao)
         dialogo.set_response_appearance("fazer", Adw.ResponseAppearance.DESTRUCTIVE if perigo else Adw.ResponseAppearance.SUGGESTED)
         dialogo.set_default_response("cancelar")
+        if trava:  # só libera o botão depois de marcar a caixa
+            dialogo.set_response_enabled("fazer", False)
+            trava.connect("toggled", lambda c: dialogo.set_response_enabled("fazer", c.get_active()))
         dialogo.set_close_response("cancelar")
         dialogo.connect("response", lambda _d, r: fazer() if r == "fazer" else desistir() if desistir else None)
         dialogo.present(self)

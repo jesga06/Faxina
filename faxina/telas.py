@@ -389,9 +389,21 @@ class Aplicativos(Adw.Bin):
         else:
             corpo = (f"Libera {libera}. " if libera else "") + "Seus documentos ficam onde estão."
         extra = coluna(12)
-        if fontes.parte_do_sistema(app, previa.outros):
-            extra.append(texto("Esta ferramenta veio com o sistema. Remova só se tiver certeza de que não precisa dela.",
-                               "warning", wrap=True, justify=Gtk.Justification.CENTER))
+        trava = None
+        if perdas := fontes.consequencias(app, previa.outros):
+            trava = Gtk.CheckButton(label="Entendi e quero remover mesmo assim")
+            quadro = coluna(8, css_classes=["cartao"])
+            topo = Gtk.Box(spacing=8)
+            topo.append(Gtk.Image(icon_name="ph-warning-fill-symbolic", pixel_size=20, css_classes=["atencao"]))
+            topo.append(texto("Isto mexe com o seu sistema", "secao", xalign=0, wrap=True))
+            quadro.append(topo)
+            for frase in perdas:
+                quadro.append(texto(frase, xalign=0, wrap=True))
+            quadro.append(texto("Na dúvida, cancele. Deixar como está não atrapalha em nada.", "apoio", xalign=0, wrap=True))
+            extra.append(quadro)
+        elif previa.de_fabrica:
+            extra.append(texto("Ele veio com o sistema, mas é um programa comum. O computador continua funcionando sem ele.",
+                               "apoio", wrap=True, justify=Gtk.Justification.CENTER))
         if previa.outros:
             nomes = ", ".join(previa.outros[:12])
             if len(previa.outros) > 12:
@@ -412,9 +424,11 @@ class Aplicativos(Adw.Bin):
                                "mas só dá para restaurar com o Faxina instalado.", "warning", wrap=True, justify=Gtk.Justification.CENTER))
         else:
             extra.append(guardar)
+        if trava:
+            extra.append(trava)
         self.janela.perguntar(f"Remover {app.nome}?", corpo, "Remover",
                               lambda: self.remover(app, bool(apagar and apagar.get_active()), previa.outros,
-                                                   guardar.get_active(), marcadas()), extra)
+                                                   guardar.get_active(), marcadas()), extra, trava=trava)
 
     def remover(self, app, apagar_dados, esperados, guardar, restos=()):
         self.janela.trabalhar(True)

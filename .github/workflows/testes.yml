@@ -45,7 +45,7 @@ jobs:
   montar-rpm:
     name: Pacote .rpm (Fedora)
     runs-on: ubuntu-24.04
-    container: fedora:latest
+    container: fedora:45  # fixo: um Fedora novo não pode travar os lançamentos. Suba o número aqui e na lista de baixo
     steps:
       - uses: actions/checkout@v7
       - name: Ferramentas
@@ -80,8 +80,8 @@ jobs:
           - { sistema: "debian:13", nome: "Debian 13", formato: "appimage" }
           - { sistema: "linuxmintd/mint22-amd64", nome: "Linux Mint 22", formato: "deb" }
           - { sistema: "linuxmintd/mint22-amd64", nome: "Linux Mint 22", formato: "appimage" }
-          - { sistema: "fedora:latest", nome: "Fedora", formato: "rpm" }
-          - { sistema: "fedora:latest", nome: "Fedora", formato: "appimage" }
+          - { sistema: "fedora:45", nome: "Fedora 45", formato: "rpm" }
+          - { sistema: "fedora:45", nome: "Fedora 45", formato: "appimage" }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
