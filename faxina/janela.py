@@ -149,7 +149,7 @@ class Janela(Adw.ApplicationWindow):
         if linha is self.cabeca:
             self.mostrar_avancado(not self.avancadas[0].get_visible())
         else:
-            if linha.chave in ("espaco", "apps") and not self.alterando:
+            if linha.chave in ("espaco", "apps", "limpeza") and not self.alterando:
                 self.telas[linha.chave].ao_inicio()
             self.dividida.set_show_content(True)
 
@@ -168,6 +168,7 @@ class Janela(Adw.ApplicationWindow):
             self.telas["espaco"].ao_inicio()
         if not self.alterando:
             self.telas["apps"].ao_inicio()
+            self.telas["limpeza"].ao_inicio()
         self.pilha.set_visible_child_name(escolhida.chave)
         self.titulo.set_title(escolhida.nome)
         self.conteudo.set_title(escolhida.nome)
@@ -308,7 +309,7 @@ class Aplicativo(Adw.Application):
         janela.add_css_class("faxina")
         tela = Adw.ToolbarView()
         tela.add_top_bar(Adw.HeaderBar())
-        tela.set_content(Adw.StatusPage(icon_name="ph-info-symbolic", title="Este sistema não é compatível", description=esc(fontes.NAO_SUPORTADO)))
+        tela.set_content(Adw.StatusPage(icon_name="ph-info-symbolic", title="Este sistema não é compatível", description=esc(fontes.motivo_da_recusa())))
         janela.set_content(tela)
         janela.present()
         self.falhou = True

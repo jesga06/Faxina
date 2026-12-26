@@ -36,7 +36,7 @@ O Faxina junta essas tarefas em uma janela, em português, para quem nunca abriu
 
 **Diz se está tudo bem.** A primeira tela olha atualizações, disco, espaço e memória, e põe no alto o que pede atenção.
 
-**Limpa sem susto.** Lixeira, miniaturas, pacotes baixados, sobras e cache. Cada item aparece com nome, lugar e tamanho antes de sair.
+**Limpa sem susto.** Lixeira, miniaturas, pacotes baixados, sobras e cache. Cada item aparece com nome, lugar e tamanho antes de sair. Também acha as pastas que os programas removidos deixaram para trás.
 
 **Mostra para onde foi o espaço.** Um mapa em blocos, com cores que dizem o que pode apagar, o que conferir antes e no que não mexer. Também acha arquivos grandes, esquecidos em Downloads e fotos repetidas, mesmo com nomes diferentes.
 
@@ -81,7 +81,7 @@ As imagens usam dados de exemplo.
 
 ## Instalar
 
-Funciona no **Ubuntu 24.04** ou mais novo, **Zorin OS 18**, **Linux Mint 22**, **Debian 13**, **Fedora** (com DNF5) e **Arch Linux** e derivados.
+Funciona no **Ubuntu 24.04** ou mais novo, **Zorin OS 18**, **Linux Mint 22**, **Debian 13**, **Fedora** (com DNF5) e **Arch Linux** e derivados. Ainda não funciona em sistemas atômicos, como Bazzite e Silverblue.
 
 1. Baixe o [**faxina.deb**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.deb) (Ubuntu/Debian), o [**faxina.rpm**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.rpm) (Fedora) ou o [**faxina.pkg.tar.zst**](https://github.com/bezkyn/Faxina/releases/latest/download/faxina.pkg.tar.zst) (Arch).
 2. Dê dois cliques no arquivo e clique em Instalar. No Fedora e no Arch, use o comando logo abaixo.
@@ -108,6 +108,8 @@ Quer só experimentar, sem instalar? Use o [**AppImage**](https://github.com/bez
 - A senha é pedida pela janela do próprio sistema. O Faxina não a vê.
 
 A página [o que é apagado](docs/o-que-e-apagado.md) explica cada botão, inclusive os limites. É um projeto novo, então vale o conselho de sempre: tenha cópia do que é importante.
+
+**Foi feito com IA?** Sim. A maior parte do código foi escrita com ajuda de IA. Eu decido o que entra, testo e cuido do projeto. Como é um programa que apaga coisas, prefiro deixar isso claro. O código está todo aberto, e se você achar algo errado, [me conte](https://github.com/bezkyn/Faxina/issues/new/choose).
 
 ## Participe
 

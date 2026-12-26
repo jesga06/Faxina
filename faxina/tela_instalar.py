@@ -275,7 +275,9 @@ class Instalar(Adw.Bin):
         if a.tipo == instalador.FLATPAK:
             olhado.append(linha("Pode baixar mais coisas", "O Flatpak traz sozinho o que o programa precisa", icone("plus", "info")))
         if a.solto:
-            olhado.append(linha("Pede acesso a todo o computador", "A maioria dos Snaps fica isolada do resto. Este, não", icone("warning-fill", "atencao")))
+            flat = a.tipo == instalador.FLATPAK
+            olhado.append(linha("Pede acesso aos seus arquivos" if flat else "Pede acesso a todo o computador",
+                                f"A maioria dos {'Flatpaks' if flat else 'Snaps'} fica isolada do resto. Este, não", icone("warning-fill", "atencao")))
         if a.loja:
             olhado.append(linha(f"Vem do {a.loja}", "É uma loja conhecida, e o próprio Flatpak confere a assinatura", icone("check-circle-fill", "bom")))
         elif a.assinado:
@@ -355,7 +357,7 @@ class Instalar(Adw.Bin):
             self.janela.trabalhar(False)
             if isinstance(erro, fontes.Cancelado):
                 self.oferecer_apoio(a)
-                self.janela.avisar("Nada foi instalado")
+                self.janela.avisar("Nada foi instalado: a senha não foi confirmada")
             elif erro:
                 self.janela.registrar(historico.FALHA, f"Não instalou o {peca}", str(erro))
                 self.explicar(f"O {peca} não foi instalado", str(erro), ajuda=False)
@@ -411,7 +413,7 @@ class Instalar(Adw.Bin):
             self.janela.trabalhar(False)
             if isinstance(erro, fontes.Cancelado):
                 self.conferir(a, plano)
-                self.janela.avisar("Nada foi instalado")
+                self.janela.avisar("Nada foi instalado: a senha não foi confirmada")
                 return
             if erro:
                 self.janela.registrar(historico.FALHA, f"Não instalou {a.nome}", str(erro))

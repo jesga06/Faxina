@@ -22,7 +22,7 @@ from unittest import mock
 from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-from faxina import appimage, arch, atualizacoes, backups, config, emuso, espaco, fontes as f, historico, inicio, instalador, lembrete, lentidao, limpeza, mapa, maquina, metadados, navegadores, novaversao, processos, repetidos, repositorios, servicos, sistema, sobras, triturador, vassoura, verificacao, vistos  # noqa: E402
+from faxina import appimage, arch, atualizacoes, backups, config, emuso, espaco, fontes as f, historico, inicio, instalador, lembrete, lentidao, limpeza, mapa, maquina, metadados, navegadores, novaversao, orfas, processos, repetidos, repositorios, servicos, sistema, sobras, triturador, vassoura, verificacao, vistos  # noqa: E402
 
 
 def resposta(codigo=0, saida="", erro=""):
@@ -50,6 +50,18 @@ class Leitura(unittest.TestCase):
             self.assertTrue(f.suportado())
         with mock.patch.object(f, "base_debian", return_value=False), mock.patch.object(f, "base_fedora", return_value=False):
             self.assertFalse(f.suportado())
+
+    def test_nao_abre_em_sistema_atomico(self):
+        """O Bazzite tem dnf5 e rpm, mas nada pode ser removido da base dele."""
+        with tempfile.TemporaryDirectory() as pasta:
+            marca = os.path.join(pasta, "ostree-booted")
+            with mock.patch.object(f, "MARCA_ATOMICO", marca), mock.patch.object(f, "base_debian", return_value=False), \
+                    mock.patch.object(f, "base_fedora", return_value=True):
+                self.assertTrue(f.suportado())
+                self.assertEqual(f.motivo_da_recusa(), f.NAO_SUPORTADO)
+                open(marca, "w").close()
+                self.assertFalse(f.suportado())
+                self.assertEqual(f.motivo_da_recusa(), f.ATOMICO)
 
     def test_tamanhos(self):
         self.assertEqual(f.tamanho_em_bytes("412.5\u00a0MB"), 412_500_000)
@@ -508,6 +520,230 @@ class Inicio(unittest.TestCase):
             self.assertFalse(inicio.listar(t + "/meu", t + "/nada")[0].ativo)
 
 
+SNAPS = orfas.snaps_instalados  # o de verdade, antes de ser imitado
+
+
+class FlatpakDeArquivo(unittest.TestCase):
+    """Sem terminal, o Flatpak não pede a senha: só recusa. O .flatpak de um site parava em "Nada foi instalado"."""
+    CABECA = (b"flatpak\0\x01\0\x89\xe5\0u\x08\0ref\0\0\0\0\0app/ai.exemplo.artcraft-launcher/%s/stable\0\0s\x04\0\0metadata\0\0\0"
+              b"[Application]\nname=ai.exemplo.artcraft-launcher\n\n[Context]\nfilesystems=%s\n\n[Session Bus Policy]\n%s\n\0\0s\t\0appdata")
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.arquivo = t.name + "/artcraft-0.21-linux-x86_64.flatpak"
+
+    def olhar(self, maquina=None, pastas=b"xdg-download;", fala=b"org.kde.StatusNotifierWatcher=talk"):
+        with open(self.arquivo, "wb") as arq:
+            arq.write(self.CABECA % (maquina or os.uname().machine.encode(), pastas, fala))
+        with mock.patch.object(instalador, "tem_apoio", return_value=True):
+            return instalador.olhar(self.arquivo)
+
+    def test_le_nome_e_o_que_pede(self):
+        a = self.olhar()
+        self.assertEqual((a.nome, a.pacote, a.solto, a.impede), ("Artcraft launcher", "ai.exemplo.artcraft-launcher", False, ""))
+        self.assertTrue(self.olhar(pastas=b"home;").solto)
+        self.assertTrue(self.olhar(pastas=b"xdg-music;host:rw;").solto)
+        self.assertTrue(self.olhar(fala=b"org.freedesktop.Flatpak=talk").solto)
+        self.assertFalse(self.olhar(pastas=b"home:ro;").solto)
+        self.assertIn("processador", self.olhar(maquina=b"riscv64").impede)
+
+    def instalar(self, *respostas):
+        a, chamadas, fila = self.olhar(), [], list(respostas)
+        app = f.App(f.FLATPAK, a.pacote, "ArtCraft")
+
+        def rodar(args, **_):
+            chamadas.append(args)
+            return fila.pop(0)
+        with mock.patch.object(instalador, "rodar", side_effect=rodar), mock.patch.object(instalador.fontes, "listar_flatpak", side_effect=[[], [app]]):
+            try:
+                return instalador.instalar_flatpak(a), chamadas
+            except (f.Falha, f.Cancelado) as e:
+                return e, chamadas
+
+    def test_a_senha_e_pedida_pelo_sistema(self):
+        app, chamadas = self.instalar(resposta())
+        self.assertEqual(app.nome, "ArtCraft")
+        self.assertEqual([c[0] for c in chamadas], ["pkexec"])
+        self.assertIn("--bundle", chamadas[0][3])
+        self.assertIsInstance(self.instalar(resposta(126))[0], f.Cancelado)
+        self.assertRegex(str(self.instalar(resposta(1, erro="error: x already installed"))[0]), "já tem este programa")
+
+    def test_arquivo_novo_atualiza(self):
+        with mock.patch.object(instalador, "rodar", return_value=resposta()):
+            self.assertEqual(instalador.simular(self.olhar()).mudam, ["Artcraft launcher"])
+
+    def test_backup_guarda_o_programa_inteiro(self):
+        app, chamadas = f.App(f.FLATPAK, "ai.exemplo.Arte", "Arte", escopo="system"), []
+
+        def rodar(args, **_):
+            chamadas.append(args)
+            return resposta(saida={"--show-ref": "app/ai.exemplo.Arte/x86_64/stable\n", "--show-origin": self.origem + "\n"}.get(args[3] if len(args) > 3 else "", "")
+                            or "flathub\thttps://dl.flathub.org/repo/\narte-origin\t\n")
+        with mock.patch.object(backups, "rodar", side_effect=rodar), mock.patch.object(backups, "conferir_espaco"):
+            self.origem = "flathub"
+            self.assertNotIn("arquivo", backups.criar_flatpak(app, "/p", False))
+            self.origem = "arte-origin"
+            self.assertEqual(backups.criar_flatpak(app, "/p", False)["arquivo"], backups.SOLTO)
+        self.assertEqual(chamadas[-1][-4:], ["/var/lib/flatpak/repo", "/p/" + backups.SOLTO, "ai.exemplo.Arte", "stable"])
+        guardado = backups.Backup("/p", app, 0, "", 0, {"ref": "x", "origem": "arte-origin", "arquivo": backups.SOLTO, "somas": {backups.SOLTO: "s0"}})
+        with mock.patch.object(backups, "executar") as executar, mock.patch.object(backups.fontes, "ainda_instalado", return_value=True):
+            backups.reinstalar(guardado, ["pkexec"])
+        comando, com_senha = executar.call_args[0]
+        self.assertEqual((comando[0], comando[-2:], com_senha), ("pkexec", ["/p/" + backups.SOLTO, "s0"], True))
+
+    def test_snap_de_arquivo_nao_promete_backup(self):
+        with mock.patch.object(backups, "rodar", return_value=resposta(saida="Name Version Rev Tracking Publisher Notes\nx 1 x1 - - -\n")):
+            self.assertRaisesRegex(f.Falha, "veio de um arquivo", backups.criar_snap, f.App(f.SNAP, "x", "X"), "/p")
+
+
+class Orfas(unittest.TestCase):
+    ANTIGO = 1_700_000_000
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.t = t.name
+        self.pacotes, self.removidos, self.apps, self.erros = {"bash", "gimp-data"}, {}, [], []
+        self.flats, self.snaps = {"org.gimp.GIMP", "org.gnome.Platform"}, {"core22"}
+        for alvo, nome, troca in ((orfas.fontes, "listar_tudo", lambda: (self.apps, self.erros)), (orfas, "flatpaks_instalados", lambda: self.flats),
+                                  (orfas, "snaps_instalados", lambda: self.snaps), (orfas, "do_gerenciador", lambda: (self.removidos, self.pacotes)),
+                                  (orfas.shutil, "which", lambda *_, **__: None)):
+            p = mock.patch.object(alvo, nome, side_effect=troca)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, {"HOME": self.t})
+        p.start()
+        self.addCleanup(p.stop)
+        for v in ("XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"):
+            os.environ.pop(v, None)
+
+    def pasta(self, caminho, quando=ANTIGO):
+        c = f"{self.t}/{caminho}/a"
+        gravar(c, "x" * 5000)
+        os.utime(c, (quando, quando))
+
+    def nomes(self):
+        return {o.id for o in orfas.procurar()}
+
+    def test_flatpak_e_snap_que_ja_sairam(self):
+        for c in (".var/app/org.gimp.GIMP/config", ".var/app/com.valvesoftware.Steam/data", ".var/app/org.gnome.Platform/x", ".var/app/meu backup/x",
+                  "snap/core22/common", "snap/spotify/common", "snap/spotify/12", "snap/minha-pasta/fotos"):
+            self.pasta(c)
+        os.symlink(self.t, self.t + "/.var/app/org.link.Fora")
+        achadas = {o.id: o for o in orfas.procurar()}
+        self.assertEqual(set(achadas), {"com.valvesoftware.Steam", "spotify"})
+        self.assertIn("partidas", achadas["com.valvesoftware.Steam"].alerta)
+        self.assertEqual(achadas["spotify"].alerta, "")
+
+    def test_sem_resposta_nada_e_sobra(self):
+        self.pasta(".var/app/com.valvesoftware.Steam/data")
+        self.pasta("snap/spotify/common")
+        self.pasta(".config/vlc")
+        self.removidos = {"vlc": self.ANTIGO + 9}
+        self.assertEqual(self.nomes(), {"com.valvesoftware.Steam", "spotify", "vlc"})
+        self.flats = None
+        self.assertEqual(self.nomes(), {"spotify"})
+        self.snaps = None
+        self.assertEqual(self.nomes(), set())
+        self.flats, self.snaps, self.erros = set(), set(), ["Flatpak: x"]
+        self.assertNotIn("vlc", self.nomes())
+
+    def test_programa_do_sistema_so_com_prova(self):
+        for c in (".config/vlc", ".cache/vlc", ".config/gimp", ".config/semregistro", ".config/fonts", ".config/usado", ".local/share/telegram"):
+            self.pasta(c)
+        self.pasta(".config/mexido", self.ANTIGO + 5 * 86400)
+        saiu = self.ANTIGO + 100
+        self.removidos = dict.fromkeys(("vlc", "gimp", "fonts", "usado", "mexido", "libx", "telegram"), saiu)
+        self.apps = [f.App(f.APPIMAGE, "/x/Usado.AppImage", "Usado", nomes=["Usado"])]
+        self.flats = {"org.telegram.desktop"}
+        vlc, = orfas.procurar()  # gimp-data ainda está instalado, e o Telegram virou Flatpak
+        self.assertEqual((vlc.id, vlc.removido, sorted(map(os.path.basename, map(os.path.dirname, vlc.pastas)))), ("vlc", saiu, [".cache", ".config"]))
+        with mock.patch.object(orfas.config, "protegidas", return_value=[self.t + "/.config/vlc"]):
+            self.assertEqual([o.pastas for o in orfas.procurar()], [[self.t + "/.cache/vlc"]])
+
+    def test_programa_que_ainda_abre_nao_e_sobra(self):
+        self.pasta(".config/vlc")
+        self.removidos = {"vlc": self.ANTIGO + 9}
+        with mock.patch.object(orfas.shutil, "which", side_effect=lambda n, **_: "/usr/local/bin/vlc" if n == "vlc" else None):
+            self.assertEqual(self.nomes(), set())
+
+    def test_tirar_confere_de_novo(self):
+        self.pasta(".var/app/com.a.Um/data")
+        self.pasta(".var/app/com.a.Dois/data")
+        lista = orfas.procurar()
+        self.flats = {"com.a.Um"}  # voltou enquanto a lista estava na tela
+        with mock.patch.object(orfas.espaco, "para_lixeira", side_effect=lambda c: ("n", c)) as lixeira:
+            sairam, voltas, ficaram = orfas.tirar(lista)
+        dois = self.t + "/.var/app/com.a.Dois"
+        self.assertEqual((sairam, voltas, len(ficaram)), ([dois], [("n", dois)], 1))
+        lixeira.assert_called_once_with(dois)
+
+    def test_registros_dos_tres_sistemas(self):
+        gravar(self.t + "/dpkg.log", "2026-12-01 10:00:00 remove vlc:amd64 3.0 <none>\n2026-12-01 10:00:00 status installed gimp:amd64 1\n")
+        with orfas.gzip.open(self.t + "/dpkg.log.2.gz", "wt") as arq:
+            arq.write("2025-01-01 10:00:00 purge audacity:amd64 1 <none>\n")
+        with mock.patch.object(orfas, "rodar", return_value=resposta(saida="ii \tbash\nrc \tantigo\n")), \
+                mock.patch.object(orfas.fontes, "data_instalacao_deb", return_value=7.0):
+            achados = orfas.removidos_deb(self.t + "/dpkg.log*")
+        self.assertEqual(set(achados), {"vlc", "audacity", "antigo"})
+        self.assertEqual(achados["antigo"], 7.0)
+        gravar(self.t + "/pacman.log", "[2026-12-20T10:00:00-0300] [ALPM] removed vlc (3.0-1)\n[2026-12-20T10:00:00-0300] [ALPM] installed gimp (3-1)\n"
+               "[2019-01-01 10:00] [ALPM] removed velho (1-1)\n")
+        achados = orfas.removidos_pacman(self.t + "/pacman.log")
+        self.assertEqual(set(achados), {"vlc", "velho"})
+        self.assertTrue(all(achados.values()))
+        banco = sqlite3.connect(self.t + "/h.sqlite")
+        banco.executescript("CREATE TABLE trans(id, dt_begin); CREATE TABLE trans_item(id, trans_id, item_id, action_id); CREATE TABLE rpm(item_id, name_id);"
+                            "CREATE TABLE pkg_name(id, name); CREATE TABLE trans_item_action(id, name);"
+                            "INSERT INTO trans VALUES (1, 50), (2, 90); INSERT INTO pkg_name VALUES (1, 'nano'), (2, 'tree');"
+                            "INSERT INTO rpm VALUES (10, 1), (11, 2); INSERT INTO trans_item_action VALUES (1, 'Install'), (5, 'Remove');"
+                            "INSERT INTO trans_item VALUES (1, 1, 10, 1), (2, 1, 11, 1), (3, 2, 10, 5);")
+        banco.close()
+        self.assertEqual(orfas.removidos_dnf(self.t + "/h.sqlite"), {"nano": 90.0})
+        gravar(self.t + "/ruim.sqlite", "nada")
+        self.assertEqual(orfas.removidos_dnf(self.t + "/ruim.sqlite"), {})
+
+    def test_snap_parado_nao_trava(self):
+        gravar(self.t + "/snaps/spotify_12.snap", "")
+        gravar(self.t + "/snaps/um_dois_3.snap", "")
+        with mock.patch.object(orfas.shutil, "which", side_effect=None, return_value="/usr/bin/snap"), mock.patch.object(orfas, "rodar") as rodar:
+            self.assertEqual(SNAPS(self.t + "/nada", self.t + "/snaps"), {"spotify", "um_dois"})
+            self.assertEqual(SNAPS(self.t + "/nada", self.t + "/nenhum"), set())
+            rodar.assert_not_called()
+            rodar.return_value = resposta(1)
+            self.assertIsNone(SNAPS(self.t))  # ligado, mas sem resposta
+
+    def test_nomes(self):
+        for ident, nome in (("org.telegram.desktop", "Telegram"), ("com.spotify.Client", "Spotify"), ("org.gimp.GIMP", "GIMP"), ("obs-studio", "Obs studio")):
+            self.assertEqual(orfas.nome_bonito(ident), nome)
+        self.assertTrue(orfas.alerta("org.mozilla.firefox"))
+        self.assertFalse(orfas.alerta("org.gnome.Calculator"))
+
+    LISTA = ("org.gnome.Platform/x86_64/51\t1.1\u00a0GB\tsystem\tGNOME\norg.a.GL/x86_64/26-extra\t470.0\u00a0MB\tsystem\tMesa\n"
+             "org.a.Dupla/x86_64/1\t1 MB\tsystem\tD\norg.a.Dupla/i386/1\t1 MB\tsystem\tD\norg.a.Usada/x86_64/1\t1 MB\tsystem\tU\n")
+    SEM_USO = ("\n\n 1.\t   \torg.a.GL\t26-extra\tr\n 2.\t   \torg.gnome.Platform\t51\tr\n 3.\t   \torg.a.Dupla\t1\tr\n\n"
+               "Proceed with these changes to the system installation? [Y/n]: n\n")
+
+    def test_pecas_do_flatpak_sem_uso(self):
+        chamadas = []
+
+        def rodar(args, **_):
+            chamadas.append(args)
+            return resposta(saida=self.LISTA) if args[1] == "list" else resposta(1, self.SEM_USO) if "--unused" in args else resposta()
+        with mock.patch.object(limpeza.shutil, "which", side_effect=None, return_value="/usr/bin/flatpak"), mock.patch.object(limpeza, "rodar", side_effect=rodar):
+            itens = limpeza.itens("flatpaks")
+            self.assertEqual([(i.nome, i.tamanho, i.dados) for i in itens], [("GNOME", 1_100_000_000, ("system", "org.gnome.Platform/x86_64/51")),
+                                                                             ("Mesa", 470_000_000, ("system", "org.a.GL/x86_64/26-extra"))])
+            self.assertFalse(any("-y" in c for c in chamadas))  # olhar nunca pode remover
+            self.assertEqual(limpeza.limpar({"flatpaks": itens[:1]}), 0)
+            self.assertEqual(chamadas[-1], ["flatpak", "uninstall", "-y", "--noninteractive", "--system", "runtime/org.gnome.Platform/x86_64/51"])
+            antes = len([c for c in chamadas if "-y" in c])
+            usada = limpeza.Item("U", "", 1, dados=("system", "org.a.Usada/x86_64/1"))
+            self.assertRaisesRegex(f.Falha, "voltaram a ser usadas", limpeza.limpar, {"flatpaks": [usada]})
+            self.assertEqual(len([c for c in chamadas if "-y" in c]), antes)
+
+
 class Demonstracao(unittest.TestCase):
     def test_exemplos_completos_e_sem_dados_reais(self):
         # Em outro processo, para não trocar as leituras dos demais testes.
@@ -940,7 +1176,8 @@ class Backups(unittest.TestCase):
         gravar(dados + "/config/a", "antigo")
         gravar(dados + "/cache/b", "x")
         app = f.App(f.FLATPAK, "org.x.Y", "Y", escopo="user")
-        with mock.patch.object(backups, "rodar", side_effect=[resposta(saida="app/org.x.Y/x86_64/stable\n"), resposta(saida="flathub\n")]):
+        with mock.patch.object(backups, "rodar", side_effect=[resposta(saida="app/org.x.Y/x86_64/stable\n"), resposta(saida="flathub\n"),
+                                                               resposta(saida="flathub\thttps://dl.flathub.org/repo/\n")]):
             b = backups.criar(app, apagar_dados=True)
         gravar(dados + "/config/a", "novo")
         with mock.patch.object(backups, "rodar", return_value=resposta()) as rodar, \

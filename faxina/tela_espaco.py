@@ -709,7 +709,7 @@ class Espaco(Adw.Bin):
         frase = f"{nome} {'foi' if len(foram) == 1 else 'foram'} para a lixeira"
         self.janela.avisar(frase, "Desfazer" if len(voltas) == len(foram) else "", lambda: self.desfazer(voltas))
 
-    def desfazer(self, voltas):
+    def desfazer(self, voltas, coisa="arquivo", depois=None):
         if self.janela.ocupado:
             return
         self.janela.esperar(True)
@@ -729,13 +729,15 @@ class Espaco(Adw.Bin):
             self.janela.esperar(False)
             voltaram, ficaram = resultado or ([], [str(erro)])
             if voltaram:
-                quem = voltaram[0] if len(voltaram) == 1 else f"{len(voltaram)} arquivos"
+                quem = voltaram[0] if len(voltaram) == 1 else f"{len(voltaram)} {coisa}s"
                 self.janela.avisar(f"{quem} {'voltou' if len(voltaram) == 1 else 'voltaram'} para o lugar")
                 self.janela.registrar(historico.LIXEIRA, f"Trouxe {quem} de volta da lixeira")
             if ficaram:
                 self.janela.mostrar_erro("Não deu para trazer de volta", "\n".join(ficaram[:10]))
             self.buscou = False  # o que voltou pode ser cópia de novo
             self.depois_de_mudar(set())
+            if depois:
+                depois()
         em_segundo_plano(trazer, pronto)
 
     def depois_de_mudar(self, foram):

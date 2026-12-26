@@ -2,6 +2,33 @@
 
 O que mudou em cada versão, contado para quem usa.
 
+## 0.21.1
+
+Consertos para quem baixa um `.flatpak` direto do site do programa.
+
+- **Agora ele instala.** O Faxina clicava em instalar, e aparecia só "Nada foi instalado", sem nem pedir a senha.
+- **Mostra o nome certo do programa** e avisa quando ele pede acesso aos seus arquivos.
+- **Um arquivo mais novo atualiza** o programa que você já tem.
+- **O backup desses programas funciona.** Eles não estão em nenhuma loja, então o Faxina guarda uma cópia inteira.
+- **Snap instalado por arquivo:** o Faxina avisa que não consegue fazer backup, em vez de prometer o que não dá.
+- Quando você desiste na hora da senha, a mensagem diz isso.
+
+## 0.21.0
+
+O que ficou para trás dos programas que você já tirou. A ideia veio de quem testou e comentou. 💙
+
+- **Sobras de programas removidos.** Em **Limpeza**, o Faxina acha as pastas de programas que já saíram, mesmo os que você tirou sem ele. Vale para Flatpak, Snap e os programas do sistema.
+- **Você escolhe uma por uma.** Nada vem marcado. Cada pasta mostra o nome, o lugar, o tamanho e a data, e dá para abrir e olhar antes.
+- **Ele avisa quando pode ter algo importante**, como senhas, conversas, e-mails ou jogos salvos, e pede uma confirmação a mais.
+- **Vai para a lixeira, e dá para desfazer** na hora.
+- **Só aparece o que ele tem certeza.** Se algum programa ainda usa a pasta, ou se ela mudou depois da remoção, ela nem entra na lista.
+- **Peças do Flatpak sem uso.** Quando você remove um Flatpak, as peças que vieram com ele ficam, e podem passar de 1 GB. Agora dá para limpar.
+- "Pacotes que sobraram" agora diz também **órfãos**, que é o nome que muita gente procura.
+- **Abre mais rápido com o Snap parado.** Se o Snap estava instalado e desligado, o Faxina ficava esperando por ele.
+- Na janela bem estreita, a Limpeza não corta mais a borda.
+- **Bazzite, Silverblue e outros sistemas atômicos.** O Faxina ainda não funciona neles. Agora ele explica o motivo e não abre, em vez de tentar e dar erro no meio do caminho.
+- **Feito com ajuda de IA.** Isso agora está escrito no README e nas perguntas frequentes, para todo mundo saber antes de instalar.
+
 ## 0.20.0
 
 Duas novidades grandes: dá para **instalar** programas pelo Faxina, e ele chegou ao **Arch**! 🎉

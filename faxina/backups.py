@@ -157,8 +157,20 @@ def criar_rpm(app, outros, pasta, cache="/var/cache/libdnf5"):
     return {"versao": principal}
 
 
+SOLTO = "programa.flatpak"
+
+
 def escopo_flatpak(escopo):
     return f"--{escopo}" if escopo in ("user", "system") else f"--installation={escopo}"
+
+
+def sem_loja(e, origem):
+    """O programa veio de um arquivo .flatpak? Aí a origem existe só no nome, sem endereço para baixar de novo."""
+    r = rodar(["flatpak", "remotes", e, "--show-disabled", "--columns=name,url"])
+    if r.returncode != 0:
+        raise Falha("Não consegui descobrir de onde este Flatpak veio.")
+    enderecos = {c[0].strip(): "".join(c[1:]).strip() for c in (linha.split("\t") for linha in r.stdout.splitlines()) if c[0].strip()}
+    return enderecos.get(origem, "") in ("", "-")
 
 
 def criar_flatpak(app, pasta, apagar_dados):
@@ -172,7 +184,18 @@ def criar_flatpak(app, pasta, apagar_dados):
     if apagar_dados and os.path.isdir(dados):
         conferir_espaco(pasta, peso(dados))
         guardar_pasta(dados, f"{pasta}/dados.tar.gz", ignorar=("cache",))
-    return {"ref": ref.stdout.strip(), "origem": origem.stdout.strip()}
+    guardado = {"ref": ref.stdout.strip(), "origem": origem.stdout.strip()}
+    if sem_loja(e, guardado["origem"]):
+        if app.escopo not in ("user", "system"):
+            raise Falha("Este Flatpak veio de um arquivo, e está em um lugar que o Faxina não sabe copiar.")
+        conferir_espaco(pasta, app.tamanho)
+        repositorio = "/var/lib/flatpak/repo" if app.escopo == "system" else os.path.expanduser("~/.local/share/flatpak/repo")
+        r = rodar(["flatpak", "build-bundle", "--runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo", repositorio, os.path.join(pasta, SOLTO),
+                   app.id, guardado["ref"].rsplit("/", 1)[-1]], tempo=None)
+        if r.returncode != 0:
+            raise Falha("Este Flatpak veio de um arquivo, e não consegui guardar uma cópia dele. " + resumo_erro(r))
+        guardado["arquivo"] = SOLTO
+    return guardado
 
 
 def criar_snap(app, pasta):
@@ -180,6 +203,8 @@ def criar_snap(app, pasta):
     campos = r.stdout.splitlines()[1].split() if r.returncode == 0 and len(r.stdout.splitlines()) > 1 else []
     if len(campos) < 6:
         raise Falha("Não consegui ler as informações deste Snap.")
+    if campos[2].startswith("x"):
+        raise Falha("Este Snap veio de um arquivo, então a loja não teria como trazer ele de volta. Guarde o arquivo .snap se quiser instalar de novo.")
     dados = os.path.expanduser(f"~/snap/{app.id}")
     if os.path.isdir(dados):
         conferir_espaco(pasta, peso(dados))
@@ -341,6 +366,13 @@ def reinstalar(backup, elevar):
             raise Falha("O backup não tem nenhum pacote para reinstalar.")
         autos = " ".join(x for x in dados["automaticos"] if arch.NOME.fullmatch(x))
         executar([*elevar, "/bin/sh", "-c", arch.INSTALAR, "faxina", autos, *pacotes], True)
+    elif app.tipo == FLATPAK and dados.get("arquivo"):
+        from . import instalador  # ele usa coisas daqui
+        arquivo = os.path.join(backup.pasta, SOLTO)
+        if app.escopo == "user":
+            executar(["flatpak", "install", "-y", "--noninteractive", "--user", "--bundle", arquivo], False)
+        else:
+            executar([*elevar, "/bin/sh", "-c", instalador.INSTALAR_FLATPAK, "faxina", arquivo, dados["somas"][SOLTO]], True)
     elif app.tipo == FLATPAK:
         executar(["flatpak", "install", "-y", "--noninteractive", escopo_flatpak(app.escopo), dados["origem"], dados["ref"]], False)
     elif app.tipo == SNAP:

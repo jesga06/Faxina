@@ -1,6 +1,6 @@
 # Como instalar
 
-O Faxina funciona no **Ubuntu 24.04 ou mais novo**, no **Zorin OS 18**, no **Linux Mint 22**, no **Debian 13**, no **Fedora (com DNF5)** e no **Arch Linux** e derivados, em computadores de 64 bits comuns (x86_64). No openSUSE e em outras famílias ele avisa que não é compatível e não abre.
+O Faxina funciona no **Ubuntu 24.04 ou mais novo**, no **Zorin OS 18**, no **Linux Mint 22**, no **Debian 13**, no **Fedora (com DNF5)** e no **Arch Linux** e derivados, em computadores de 64 bits comuns (x86_64). No openSUSE, em outras famílias e em sistemas atômicos, como Bazzite e Silverblue, ele avisa que não é compatível e não abre.
 
 Existem dois jeitos. Na dúvida, vá de `.deb` (Ubuntu/Debian), `.rpm` (Fedora) ou `.pkg.tar.zst` (Arch).
 

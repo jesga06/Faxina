@@ -36,8 +36,10 @@ CATEGORIAS = [
     Categoria("cache", "ph-stack-symbolic", "Cache de aplicativos",
               "Inclui os Flatpaks. Alguns apps podem abrir mais devagar na primeira vez", False, False, "Arquivos"),
     Categoria("pacotes", "ph-package-symbolic", "Pacotes baixados", "Instaladores que o sistema já usou", True, True, "Sistema"),
-    Categoria("sobras", "ph-puzzle-piece-symbolic", "Pacotes que sobraram",
+    Categoria("sobras", "ph-puzzle-piece-symbolic", "Pacotes que sobraram (órfãos)",
               "Vieram junto com programas que não usam mais eles", False, True, "Sistema"),
+    Categoria("flatpaks", "ph-stack-symbolic", "Peças do Flatpak sem uso",
+              "Vieram com Flatpaks que você já removeu. Se precisar, o Flatpak baixa de novo", False, False, "Sistema"),
     Categoria("snaps", "ph-clock-counter-clockwise-symbolic", "Versões antigas de Snap",
               "Guardadas para voltar atrás depois de uma atualização", False, True, "Sistema"),
     Categoria("falhas", "ph-bug-symbolic", "Relatórios de falha", "Só servem para enviar aos desenvolvedores", False, True, "Sistema"),
@@ -259,7 +261,58 @@ def interpretar_snaps(saida):
 
 
 def snaps_antigos():
-    return interpretar_snaps(rodar(["snap", "list", "--all"]).stdout) if shutil.which("snap") else []
+    return interpretar_snaps(rodar(["snap", "list", "--all"]).stdout) if fontes.snap_responde() else []
+
+
+def interpretar_sem_uso(saida):
+    """(peça, ramo) da lista numerada que `flatpak uninstall --unused` mostra antes de perguntar."""
+    return re.findall(r"^\s*\d+\.\s.*?([A-Za-z_][\w-]*(?:\.[\w-]+){2,})\t+\s*([^\t\s]+)\s*\t+\s*r\s*$", saida, flags=re.M)
+
+
+def flatpaks_sem_uso(levantar=False):
+    """[(onde, referência, nome, ramo, bytes)] que o próprio Flatpak diz que nenhum programa usa.
+
+    Sem alguém para responder, o Flatpak mostra a lista, entende como "não" e sai sem mexer em nada.
+    """
+    if not shutil.which("flatpak"):
+        return []
+    r = rodar(["flatpak", "list", "--all", "--columns=ref,size,installation,name"])
+    if r.returncode != 0:
+        if levantar:
+            raise Falha("Não deu para conferir as peças do Flatpak. " + resumo_erro(r))
+        return []
+    tem = {}
+    for linha in r.stdout.splitlines():
+        c = linha.split("\t")
+        partes = c[0].split("/")
+        if len(c) >= 4 and len(partes) == 3:
+            tem.setdefault((c[2].strip(), partes[0], partes[2]), []).append((c[0], c[3], fontes.tamanho_em_bytes(c[1])))
+    achados = []
+    for onde in ("system", "user"):
+        if not any(k[0] == onde for k in tem):
+            continue
+        for peca, ramo in interpretar_sem_uso(rodar(["flatpak", "uninstall", f"--{onde}", "--unused"]).stdout):
+            iguais = tem.get((onde, peca, ramo), [])
+            if len(iguais) == 1:  # com duas arquiteturas, não dá para saber qual delas está sem uso
+                ref, nome, bytes_ = iguais[0]
+                if peca.endswith(".Locale"):  # o Flatpak soma todos os idiomas, até os que não baixou
+                    base = "/var/lib/flatpak" if onde == "system" else casa(".local/share/flatpak")
+                    bytes_ = min(bytes_, ocupado(os.path.realpath(f"{base}/runtime/{ref}/active")))
+                achados.append((onde, ref, nome or peca, ramo, bytes_))
+    return achados
+
+
+def tirar_flatpaks(itens_):
+    """Remove só as peças que estavam na revisão e que continuam sem uso."""
+    ainda = {(onde, ref) for onde, ref, *_ in flatpaks_sem_uso(levantar=True)}
+    querem = [i.dados for i in itens_]
+    if set(querem) - ainda:
+        raise Falha("Algumas peças do Flatpak voltaram a ser usadas desde a revisão. Tente de novo.")
+    for onde in ("system", "user"):
+        if refs := [ref for o, ref in querem if o == onde]:
+            r = rodar(["flatpak", "uninstall", "-y", "--noninteractive", f"--{onde}", *(f"runtime/{ref}" for ref in refs)], tempo=None)
+            if r.returncode != 0:
+                raise Falha("O Flatpak não conseguiu tirar as peças sem uso. " + resumo_erro(r))
 
 
 def quebrado(d):
@@ -473,6 +526,8 @@ def itens(cat):
         for nome, versao, rev in snaps_antigos():
             c = f"/var/lib/snapd/snaps/{nome}_{rev}.snap"
             achados.append(Item(nome, f"Versão {versao}, revisão {rev}", ocupado(c), onde=c, dados=(nome, rev)))
+    elif cat == "flatpaks":
+        achados = [Item(nome, f"Versão {ramo}", bytes_, onde=ref.split("/")[0], dados=(onde, ref)) for onde, ref, nome, ramo, bytes_ in flatpaks_sem_uso()]
     elif cat == "recentes":
         lista = os.path.join(pasta_dados(), "recently-used.xbel")
         docs = documentos_recentes(lista)
@@ -591,8 +646,13 @@ def limpar(escolhidos):
         if r.returncode != 0:
             falha = resumo_erro(r)  # o resto da limpeza não depende disto
     restaram = 0
+    if escolhidos.get("flatpaks"):
+        try:
+            tirar_flatpaks(escolhidos["flatpaks"])
+        except Falha as e:
+            falha = f"{falha} {e}".strip()
     for cat in CATEGORIAS:
-        if not cat.raiz:
+        if not cat.raiz and cat.id != "flatpaks":
             # Só o que a pessoa viu: o que chegou depois à lixeira fica.
             for item in escolhidos.get(cat.id, []):
                 if item.dados[:1] == ("editar",):

@@ -4,7 +4,7 @@
 import os
 import time
 
-from . import (VERSAO, atualizacoes, backups, config, emuso, espaco, fontes, historico, inicio, instalador, lentidao, limpeza, mapa, metadados, navegadores, novaversao, processos, repetidos, repositorios,
+from . import (VERSAO, atualizacoes, backups, config, emuso, espaco, fontes, historico, inicio, instalador, lentidao, limpeza, mapa, metadados, navegadores, novaversao, orfas, processos, repetidos, repositorios,
                servicos, sistema, sobras, triturador, verificacao, vistos)
 from .fontes import APPIMAGE, DEB, FLATPAK, LOCAL, SNAP, App
 
@@ -34,6 +34,7 @@ ITENS = {
     "pacotes": [_item("firefox", "Versão 146.0", 96 * MB, "/var/cache/apt/archives/firefox_146.0_amd64.deb"),
                 _item("libreoffice-core", "Versão 25.8.3", 74 * MB, "/var/cache/apt/archives/libreoffice-core_25.8.3_amd64.deb")],
     "sobras": [_item("linux-image-6.8.0-79-generic", "Versão 6.8.0-79", 148 * MB, "")],
+    "flatpaks": [_item("GNOME Application Platform", "Versão 48", 1100 * MB, "org.gnome.Platform"), _item("Mesa", "Versão 24.08", 470 * MB, "org.freedesktop.Platform.GL.default")],
     "snaps": [_item("blender", "Versão 4.2, revisão 5011", 350 * MB, "/var/lib/snapd/snaps/blender_5011.snap")],
     "externa": [_item("Aula gravada.mp4", "Estava em /media/ana/PENDRIVE", 890 * MB, "/media/ana/PENDRIVE/.Trash-1000/files/Aula gravada.mp4")],
     "programas": [_item("VLC", "Só a lista de recentes", 2048, "~/.config/vlc")], "terminal": [_item("Terminal (bash)", "", 24576, "~/.bash_history")],
@@ -200,6 +201,16 @@ def _em_uso(_olheiro):
 SOBRAS = [sobras.Sobra("Configurações", "~/.config/vlc", 180_000), sobras.Sobra("Dados", "~/.local/share/vlc", 12 * MB), sobras.Sobra("Cache", "~/.cache/vlc", 34 * MB)]
 
 
+def _orfas():
+    agora, o = time.time(), orfas.Orfa
+    return [o(FLATPAK, "com.heroicgameslauncher.hgl", "Heroic", ["~/.var/app/com.heroicgameslauncher.hgl"], 2300 * MB, agora - 96 * 86400, 0.0, "Pode ter jogos e partidas salvas"),
+            o(FLATPAK, "com.spotify.Client", "Spotify", ["~/.var/app/com.spotify.Client"], 640 * MB, agora - 41 * 86400),
+            o(FLATPAK, "org.kde.kdenlive", "Kdenlive", ["~/.var/app/org.kde.kdenlive"], 18 * MB, agora - 150 * 86400),
+            o(orfas.SISTEMA, "obs-studio", "Obs studio", ["~/.config/obs-studio"], 74 * MB, agora - 70 * 86400, agora - 62 * 86400, "", ["Configurações"]),
+            o(orfas.SISTEMA, "transmission", "Transmission", ["~/.config/transmission", "~/.cache/transmission"], 3 * MB, agora - 30 * 86400, agora - 29 * 86400, "",
+              ["Configurações", "Cache"])]
+
+
 def ativar(telas_sistema=None):
     """Troca as leituras do computador por exemplos, só neste processo."""
     v = verificacao
@@ -209,6 +220,7 @@ def ativar(telas_sistema=None):
         app.novo_desde *= app.nome in ("Blender", "Krita")
     fontes.listar_tudo = lambda: (list(APPS), [])
     vistos.marcar = lambda apps, erros: (apps, erros)
+    orfas.procurar = _orfas
     limpeza.itens = lambda cat: list(ITENS[cat])
     atualizacoes.procurar = _atualizacoes
     novaversao.lembrada, novaversao.esta_na_hora, novaversao.sozinho = lambda: (VERSAO, time.time() - 3600), lambda: False, lambda: True

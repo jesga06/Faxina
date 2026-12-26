@@ -24,6 +24,14 @@ Ao abrir, no máximo uma vez por hora, ele pergunta ao GitHub qual é a versão 
 
 No **Fedora com DNF5** e no **Arch** (e derivados), sim. No openSUSE e em outras famílias, ainda não. Preferi suportar bem alguns sistemas a funcionar pela metade em todos.
 
+### Funciona no Bazzite ou no Silverblue?
+
+Ainda não. Nesses sistemas, chamados de atômicos, a parte principal fica protegida e os programas são instalados de outro jeito. O Faxina avisa e não abre.
+
+### Foi feito com IA?
+
+Sim. A maior parte do código foi escrita com ajuda de IA. Eu decido o que entra, testo e cuido do projeto. O código está todo aberto para quem quiser conferir.
+
 ### E a AUR?
 
 O Faxina mostra, remove e faz backup do que você instalou da AUR. O backup precisa do arquivo que o yay ou o paru montou, então, se você limpou o cache deles, ele avisa que não dá.

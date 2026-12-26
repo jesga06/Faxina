@@ -4,10 +4,11 @@
 import os
 import time
 
-from . import backups, config, fontes, historico, inicio, lembrete, limpeza, novaversao, sobras, vassoura, vistos
+from . import backups, config, fontes, historico, inicio, lembrete, limpeza, novaversao, orfas, sobras, vassoura, vistos
 from .animacao import Animacao
 from .base import Adw, Gio, GLib, Gtk, Pango, coluna, em_segundo_plano, esc, linhas, lista, pagina, texto
 from .tela_instalar import Instalar
+from .tela_orfas import Orfas
 
 ROTULOS = {fontes.DEB: "Sistema (.deb)", fontes.RPM: "Sistema (.rpm)", fontes.PACMAN: "Sistema (pacman)", fontes.FLATPAK: "Flatpak", fontes.SNAP: "Snap",
            fontes.APPIMAGE: "AppImage", fontes.LOCAL: "Instalado à mão"}
@@ -134,6 +135,21 @@ class Limpeza(Adw.Bin):
             corpos[c.grupo].append(linha)
             self.caixas[c.id], self.valores[c.id] = caixa, valor
 
+        secao, corpo = coluna(10), lista()
+        secao.append(texto("Programas que você já removeu", "secao", xalign=0))
+        self.linha_orfas = Adw.ActionRow(title="Sobras de programas removidos",
+                                         subtitle="Pastas que ficaram para trás. Você escolhe uma por uma")
+        self.linha_orfas.add_prefix(Gtk.Image(icon_name="ph-folder-symbolic", pixel_size=22))
+        self.valor_orfas = texto("", "apoio", "numero")
+        self.linha_orfas.add_suffix(self.valor_orfas)
+        ver = Gtk.Button(label="Ver", css_classes=["acao"], valign=Gtk.Align.CENTER)
+        ver.connect("clicked", lambda *_: self.abrir_orfas())
+        self.linha_orfas.add_suffix(ver)
+        self.linha_orfas.set_activatable_widget(ver)
+        corpo.append(self.linha_orfas)
+        secao.append(corpo)
+        tudo.append(secao)
+
         pe = coluna(12, halign=Gtk.Align.CENTER)
         self.botao = Gtk.Button(label="Limpar selecionados", css_classes=["principal", "redondo"], halign=Gtk.Align.CENTER,
                                 sensitive=False)
@@ -143,6 +159,7 @@ class Limpeza(Adw.Bin):
         tudo.append(pe)
 
         self.pilha = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=250)
+        self.pilha.set_hhomogeneous(False)  # a vassoura é larga, e apertaria a lista na janela estreita
         self.pilha.add_named(pagina(tudo, 636), "lista")
         cena = coluna(10, valign=Gtk.Align.CENTER, margin_start=24, margin_end=24, margin_bottom=48)
         self.vassoura = Animacao(vassoura, vassoura.desligar)
@@ -151,9 +168,29 @@ class Limpeza(Adw.Bin):
         for peca in (self.vassoura, self.fazendo, self.oque):
             cena.append(peca)
         self.pilha.add_named(cena, "faxina")
+        self.orfas = Orfas(janela, self.ao_inicio)
+        self.pilha.add_named(self.orfas, "orfas")
         self.set_child(self.pilha)
 
+    def ao_inicio(self):
+        if self.pilha.get_visible_child_name() == "orfas":
+            self.pilha.set_visible_child_name("lista")
+            self.janela.subtela(None)
+
+    def abrir_orfas(self):
+        if not self.janela.ocupado:
+            self.pilha.set_visible_child_name("orfas")
+            self.janela.subtela("Sobras de programas removidos", "Limpeza", self.ao_inicio)
+            self.orfas.carregar()
+
+    def contar_orfas(self, achadas, erro=None):
+        if erro:
+            self.janela.anotar(erro)
+        self.valor_orfas.set_label("" if erro else tamanho(sum(o.tamanho for o in achadas)) if achadas else "Nada por aqui")
+
     def carregar(self, depois=None, falhou=None):
+        em_segundo_plano(orfas.procurar, self.contar_orfas)
+
         def pronto(tamanhos, erro):
             if erro:
                 self.resumo.set_label("Não foi possível calcular")

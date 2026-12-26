@@ -82,6 +82,14 @@ class Fotografo:
             t["limpeza"].revisar([(c, limpeza.itens(c.id)) for c in limpeza.CATEGORIAS if c.marcada], None)
             yield tema, "dialogo", nome_de_arquivo(len(secoes) + 1, "Revisão antes de apagar")
             self.fechar_dialogo()
+            t["limpeza"].abrir_orfas()
+            yield tema, "limpeza", nome_de_arquivo(len(secoes) + 21, "Sobras de programas removidos")
+            for _, caixa in t["limpeza"].orfas.caixas[:2]:
+                caixa.set_active(True)
+            t["limpeza"].orfas.pedir()
+            yield tema, "dialogo", nome_de_arquivo(len(secoes) + 22, "Mandar as sobras para a lixeira")
+            self.fechar_dialogo()
+            t["limpeza"].ao_inicio()
             self.janela.abrir("apps")
             vlc = next(a for a in demonstracao.APPS if a.id == "vlc")
             t["apps"].confirmar(vlc, fontes.Previa(), demonstracao.SOBRAS, None)
@@ -174,7 +182,7 @@ class Fotografo:
 
     def pronta(self, chave):
         t = self.janela.telas
-        if any(getattr(x, "lendo", False) or getattr(x, "carregando", False) for x in (t.get(chave), t["atualizacoes"], t["apps"]) if x):
+        if any(getattr(x, "lendo", False) or getattr(x, "carregando", False) for x in (t.get(chave), t["limpeza"].orfas, t["atualizacoes"], t["apps"]) if x):
             return False
         return bool(t["limpeza"].tamanhos)
 

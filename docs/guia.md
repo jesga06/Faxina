@@ -20,6 +20,14 @@ Marque o que quer limpar e clique em **Limpar selecionados**. Antes de qualquer 
 
 Na dúvida, fique com o que já vem marcado. A [lista completa do que cada categoria apaga](o-que-e-apagado.md) está em outra página.
 
+### Sobras de programas removidos
+
+![Sobras de programas removidos](imagens/sobras-removidos.png)
+
+Quando um programa sai, a pasta com as configurações e os dados dele costuma ficar. No fim da tela Limpeza, clique em **Ver** para achar essas pastas, até as de programas que você removeu sem o Faxina. Marque as que não quer mais, confirme, e elas vão para a lixeira.
+
+O triângulo avisa que pode ter algo importante lá dentro, como senhas ou jogos salvos. O botão da pastinha abre para você olhar antes.
+
 ## Espaço
 
 ![Espaço](imagens/espaco.png)
