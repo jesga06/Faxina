@@ -9,7 +9,7 @@ import unicodedata
 
 from . import demonstracao, fontes, limpeza, novaversao, telas_sistema
 from .base import Gdk, GLib, Graphene, Gsk, Gtk
-from .janela import AVANCADO, ID, MENU, RAIZ, Aplicativo
+from .janela import ID, MENU, RAIZ, Aplicativo, avancado
 from .tela_lentidao import Lentidao
 from .telas import aplicar_tema
 
@@ -66,7 +66,7 @@ class Fotografo:
 
     def roteiro(self):
         """Cada passo prepara a tela e diz (tema, chave, arquivo)."""
-        secoes = [(c, n) for c, _, n in MENU + AVANCADO]
+        secoes = [(c, n) for c, _, n in MENU + avancado()]
         for tema in ("escuro", "claro"):
             aplicar_tema(tema)
             for n, (chave, titulo) in enumerate(secoes, 1):
@@ -79,7 +79,7 @@ class Fotografo:
             self.janela.mostrar_avancado(False)
             self.janela.abrir("limpeza")
             t = self.janela.telas
-            t["limpeza"].revisar([(c, limpeza.itens(c.id)) for c in limpeza.CATEGORIAS if c.marcada], None)
+            t["limpeza"].revisar([(c, limpeza.itens(c.id)) for c in limpeza.categorias() if c.marcada], None, limpeza.cache_que_fica())
             yield tema, "dialogo", nome_de_arquivo(len(secoes) + 1, "Revisão antes de apagar")
             self.fechar_dialogo()
             t["limpeza"].abrir_orfas()
@@ -134,7 +134,7 @@ class Fotografo:
             yield tema, "atualizacoes", nome_de_arquivo(len(secoes) + 5, "Atualizando")
             self.janela.abrir("limpeza")
             limpar = t["limpeza"]
-            limpar.varrer([(c, []) for c in limpeza.CATEGORIAS if c.marcada])
+            limpar.varrer([(c, []) for c in limpeza.categorias() if c.marcada])
             limpar.vassoura.congelar(1.7)
             yield tema, "limpeza", nome_de_arquivo(len(secoes) + 8, "Fazendo a faxina")
             limpar.vassoura.parar()

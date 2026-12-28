@@ -5,6 +5,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import time
 from dataclasses import dataclass, field
 from urllib.parse import unquote
@@ -55,32 +56,112 @@ def pastas_do_usuario(padrao=None):
     return achadas
 
 
-def percorrer(pasta, aparelho, vistos, grandes=None):
-    """Soma o espaço de uma pasta, sem seguir links nem entrar em outros discos."""
+def percorrer(pasta, aparelho, vistos, grandes=None, montagens=None, *, pular=(), parar=None):
+    """Soma o espaço de uma pasta, sem seguir links nem entrar em outros discos ou remotos."""
+    pasta = os.path.normpath(pasta)
+    pular_norm = {os.path.normpath(p) for p in pular} if pular else ()
+    if montagens is None:
+        montagens = limpeza._ler_montagens_ou_none()
+    if montagens is None or limpeza._e_remoto_em(pasta, montagens):
+        return 0
     total, fila = 0, [pasta]
     while fila:
+        if parar and parar():
+            raise InterruptedError
         try:
             entradas = list(os.scandir(fila.pop()))
         except OSError:
             continue
         for e in entradas:
+            if pular_norm and os.path.normpath(e.path) in pular_norm:
+                continue
             try:
                 s = e.stat(follow_symlinks=False)
             except OSError:
                 continue
             if s.st_dev != aparelho:
                 continue
-            if s.st_nlink > 1 and not e.is_dir(follow_symlinks=False):
+            eh_pasta = stat.S_ISDIR(s.st_mode)
+            if eh_pasta and limpeza._e_remoto_em(e.path, montagens):
+                continue
+            if s.st_nlink > 1 and not eh_pasta:
                 if s.st_ino in vistos:
                     continue
                 vistos.add(s.st_ino)
             tamanho = s.st_blocks * 512
             total += tamanho
-            if e.is_dir(follow_symlinks=False):
+            if eh_pasta:
                 fila.append(e.path)
-            elif grandes is not None and e.is_file(follow_symlinks=False) and tamanho >= GRANDE:
+            elif grandes is not None and stat.S_ISREG(s.st_mode) and tamanho >= GRANDE:
                 grandes.append((e.path, tamanho))
     return total
+
+
+@dataclass(frozen=True)
+class Disco:
+    pasta: str
+    aparelho: int
+    leitura: bool
+    total: int
+    usado: int
+    livre: int
+
+
+def discos():
+    """Consulta a capacidade sem percorrer arquivos. Montagens do mesmo volume compartilham espaço."""
+    achados, vistos = [], set()
+    m_remotos = limpeza._ler_montagens_ou_none()
+    if m_remotos is None:
+        return []
+    for origem, pasta, leitura in sorted(limpeza.montagens(), key=lambda m: (len(m[1]), m[1])):
+        if not limpeza.disco_local(origem, pasta) or origem in vistos or limpeza._e_remoto_em(pasta, m_remotos):
+            continue
+        try:
+            aparelho = os.stat(pasta).st_dev
+            uso = shutil.disk_usage(pasta)
+        except OSError:
+            continue
+        vistos.add(origem)
+        achados.append(Disco(pasta, aparelho, leitura, uso.total, uso.used, uso.free))
+    return achados
+
+
+def analisar_disco(disco, parar=None):
+    """Só leitura. Não mistura o resultado com a análise da pasta pessoal."""
+    base = os.path.normpath(disco.pasta)
+    montagens = limpeza._ler_montagens_ou_none()
+    if montagens is None or limpeza._e_remoto_em(base, montagens):
+        raise OSError
+    montadas = {os.path.normpath(p) for _, p, _ in limpeza.montagens()}
+    if base not in montadas or os.stat(base).st_dev != disco.aparelho:
+        raise OSError
+    vistos, grandes = set(), []
+    r = Retrato(disco.total, disco.livre)
+    with os.scandir(base) as entradas:
+        for e in entradas:
+            if parar and parar():
+                raise InterruptedError
+            if e.path in montadas or e.is_symlink() or e.name.startswith("."):
+                continue
+            try:
+                s = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if s.st_dev != disco.aparelho:
+                continue
+            if stat.S_ISDIR(s.st_mode):
+                if limpeza._e_remoto_em(e.path, montagens):
+                    continue
+                n = percorrer(e.path, disco.aparelho, vistos, grandes, montagens, pular=montadas, parar=parar)
+                r.pastas.append((e.name, e.path, n))
+            elif stat.S_ISREG(s.st_mode) and s.st_blocks * 512 >= GRANDE and s.st_ino not in vistos:
+                vistos.add(s.st_ino)
+                grandes.append((e.path, s.st_blocks * 512))
+    if os.stat(base).st_dev != disco.aparelho or base not in {os.path.normpath(p) for _, p, _ in limpeza.montagens()}:
+        raise OSError
+    r.pastas.sort(key=lambda p: -p[2])
+    r.grandes = [Arquivo(c, t, os.path.dirname(c)) for c, t in sorted(grandes, key=lambda g: -g[1])[:100]]
+    return r
 
 
 def ha_quanto(segundos):
@@ -234,11 +315,19 @@ def pacote_instalado(caminho):
 
 def esquecidos(pasta, agora=None):
     """Itens de Downloads que provavelmente não fazem mais falta."""
+    montagens = limpeza._ler_montagens_ou_none()
+    if montagens is None or limpeza._e_remoto_em(pasta, montagens):
+        return []
     agora, arquivos = agora or time.time(), []
     for raiz, subpastas, nomes in os.walk(pasta):
-        subpastas[:] = [s for s in subpastas if not s.startswith(".") and raiz.count(os.sep) - pasta.count(os.sep) < 2]
+        subpastas[:] = [s for s in subpastas
+                        if not s.startswith(".")
+                        and raiz.count(os.sep) - pasta.count(os.sep) < 2
+                        and not limpeza._e_remoto_em(os.path.join(raiz, s), montagens)]
         for n in nomes:
             c = os.path.join(raiz, n)
+            if limpeza._e_remoto_em(c, montagens):
+                continue
             try:
                 s = os.lstat(c)
             except OSError:
@@ -258,15 +347,21 @@ def esquecidos(pasta, agora=None):
 
 def retratar():
     base = casa()
+    montagens = limpeza._ler_montagens_ou_none()
+    if montagens is None or limpeza._e_remoto_em(base, montagens):
+        raise Falha("Não foi possível verificar as montagens do sistema ou a pasta pessoal é remota.")
     aparelho, vistos, grandes = os.stat(base).st_dev, set(), []
     disco = shutil.disk_usage(base)
     r = Retrato(disco.used + disco.free, disco.free)
-    especiais = {v: k for k, v in pastas_do_usuario().items() if os.path.realpath(v) != os.path.realpath(base)}
+    especiais = {v: k for k, v in pastas_do_usuario().items()
+                 if not limpeza._e_remoto_em(v, montagens) and os.path.realpath(v) != os.path.realpath(base)}
     por_categoria, ocultas, soma = dict.fromkeys(dict(CATEGORIAS), 0), 0, 0
     for e in os.scandir(base):
+        if limpeza._e_remoto_em(e.path, montagens):
+            continue
         oculta = e.name.startswith(".") or e.name == "snap"  # dados de programas: apagar por aqui quebraria algo
         if e.is_dir(follow_symlinks=False):
-            tamanho = percorrer(e.path, aparelho, vistos, None if oculta else grandes)
+            tamanho = percorrer(e.path, aparelho, vistos, None if oculta else grandes, montagens)
         else:
             try:
                 tamanho = e.stat(follow_symlinks=False).st_blocks * 512
@@ -291,7 +386,7 @@ def retratar():
     r.grandes = [Arquivo(c, t, limpeza.curto(os.path.dirname(c))) for c, t in sorted(grandes, key=lambda g: -g[1])
                  if not e_appimage(c) and not limpeza.e_protegido(c, protegidas)][:100]
     downloads = pastas_do_usuario()["DOWNLOAD"]
-    if os.path.isdir(downloads) and os.path.realpath(downloads) != os.path.realpath(base):
+    if not limpeza._e_remoto_em(downloads, montagens) and os.path.isdir(downloads) and os.path.realpath(downloads) != os.path.realpath(base):
         r.esquecidos = [a for a in esquecidos(downloads) if not limpeza.e_protegido(a.caminho, protegidas)][:100]
     return r
 
@@ -317,7 +412,12 @@ def de_onde(nome):
 def desfazer(volta):
     """Traz o arquivo de volta para onde estava. `volta` é o que `para_lixeira` devolveu."""
     nome, caminho = volta
+    if limpeza.e_remoto(caminho):
+        raise Falha("Este arquivo está em uma pasta remota ou na nuvem. O Faxina não mexe em arquivos remotos.")
     guardado = os.path.join(limpeza.pasta_lixeira(), "files", nome.removesuffix(".trashinfo"))
+    info_path = os.path.join(limpeza.pasta_lixeira(), "info", nome)
+    if limpeza.e_remoto(guardado) or limpeza.e_remoto(info_path):
+        raise Falha("A lixeira está em uma pasta remota ou na nuvem. O Faxina não mexe em arquivos remotos.")
     if de_onde(nome) != caminho or not os.path.lexists(guardado):
         raise Falha("Ele não está mais na lixeira.")
     if os.path.lexists(caminho):
@@ -325,15 +425,19 @@ def desfazer(volta):
     try:
         os.makedirs(os.path.dirname(caminho), exist_ok=True)
         os.rename(guardado, caminho)
-        os.unlink(os.path.join(limpeza.pasta_lixeira(), "info", nome))
+        os.unlink(info_path)
     except OSError as e:
         raise Falha("Não deu para trazer de volta por aqui. Abra a lixeira e restaure por lá.") from e
 
 
 def para_lixeira(caminho):
     """Devolve o que `desfazer` precisa, ou None se só der para restaurar pela lixeira."""
+    if limpeza.e_remoto(caminho):
+        raise Falha("Este arquivo está em uma pasta remota ou na nuvem. O Faxina não apaga arquivos remotos.")
     if not (os.path.realpath(os.path.dirname(caminho)) + os.sep).startswith(os.path.realpath(casa()) + os.sep):
         raise Falha("Só dá para apagar arquivos da sua pasta pessoal.")
+    if os.path.isdir(caminho) and not os.path.islink(caminho) and limpeza.tem_montagem(caminho):
+        raise Falha("Há outro disco ou pasta montada aqui dentro. O Faxina não apaga pastas montadas.")
     if limpeza.e_protegido(caminho, config.protegidas()):
         raise Falha("Este arquivo está em uma pasta protegida nas Preferências.")
     antes = anotados_na_lixeira()

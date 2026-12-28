@@ -10,13 +10,13 @@ import tempfile
 import time
 from dataclasses import dataclass
 
-from . import VERSAO, appimage, arch, config, fontes
+from . import VERSAO, appimage, arch, config, fontes, nix
 from .fontes import Cancelado, Falha, resumo_erro, rodar
 
 API = "https://api.github.com/repos/bezkyn/Faxina/releases/latest"
 PAGINA = "https://github.com/bezkyn/Faxina/releases/latest"
 ORIGEM = "https://github.com/bezkyn/Faxina/releases/download/"
-DEB, RPM, PACMAN, APPIMAGE, PASTA = "deb", "rpm", "pacman", "appimage", "pasta"
+DEB, RPM, PACMAN, APPIMAGE, NIX, PASTA = "deb", "rpm", "pacman", "appimage", "nix", "pasta"
 ARQUIVOS = {DEB: "faxina.deb", RPM: "faxina.rpm", PACMAN: "faxina.pkg.tar.zst", APPIMAGE: "Faxina.AppImage"}
 LIMITE = 300 * 10**6
 RAIZ = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -63,7 +63,7 @@ def forma():
         return APPIMAGE
     if RAIZ == "/usr/share/faxina":
         return PACMAN if fontes.base_arch() else DEB if fontes.base_debian() else RPM
-    return PASTA
+    return NIX if nix.da_loja(RAIZ) else PASTA
 
 
 def sou_eu(app):
@@ -239,6 +239,8 @@ def atualizar(ao_andar=lambda parte: None, parar=lambda: False):
     lancamento = procurar()  # de novo, para instalar o que está publicado agora
     if not mais_nova(lancamento.versao):
         raise Falha("Você já tem a versão mais nova.")
+    if forma() in (NIX, PASTA):
+        raise Falha("Esta cópia do Faxina não se troca sozinha. Atualize por onde você instalou.")
     {DEB: trocar_deb, RPM: trocar_rpm, PACMAN: trocar_pacman, APPIMAGE: trocar_appimage}[forma()](lancamento, ao_andar, parar)
     return lancamento.versao
 

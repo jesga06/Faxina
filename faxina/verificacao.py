@@ -6,7 +6,7 @@ import os
 import shutil
 from dataclasses import dataclass
 
-from . import arch, fontes, sistema
+from . import arch, fontes, nix, sistema
 from .fontes import rodar, tamanho_legivel
 
 BOM, ATENCAO, INFO, ESPERA = "bom", "atencao", "info", "espera"
@@ -29,6 +29,8 @@ def reinicio(marca="/var/run/reboot-required"):
         precisa = r.returncode == 1 and "Reboot is required" in (r.stdout + r.stderr)
     if not precisa and marca == "/var/run/reboot-required" and fontes.base_arch():
         precisa = arch.falta_reiniciar()
+    if not precisa and marca == "/var/run/reboot-required" and fontes.base_nixos():
+        precisa = nix.falta_reiniciar()
     if not precisa:
         return None
     return Resultado("reinicio", ATENCAO, "Reinicie quando puder", "Uma atualização só termina depois de reiniciar",
@@ -98,6 +100,8 @@ def de_atualizacoes(busca):
         if busca.erros:
             return Resultado("atualizacoes", INFO, "Não deu para ver todas as atualizações", "Confira a internet e verifique de novo",
                              "Abrir", "atualizacoes")
+        if fontes.base_nixos():
+            return Resultado("atualizacoes", INFO, "O NixOS se atualiza pela configuração", "O Faxina só acompanha o que não vem dela, como os Flatpaks")
         return Resultado("atualizacoes", BOM, "Tudo atualizado", "Nenhuma atualização esperando")
     seguras = sum(i.seguranca for i in busca.itens)
     titulo = "Há 1 atualização esperando" if n == 1 else f"Há {n} atualizações esperando"
@@ -113,7 +117,7 @@ def de_versao(versao):
 def de_limpeza(soma):
     if soma < 200 * 10**6:
         return None
-    return Resultado("limpeza", INFO, f"Dá para liberar {tamanho_legivel(soma)}", "Pacotes baixados, miniaturas e lixeira",
+    return Resultado("limpeza", INFO, f"Dá para liberar {tamanho_legivel(soma)}", "Miniaturas e lixeira" if fontes.base_nixos() else "Pacotes baixados, miniaturas e lixeira",
                      "Revisar limpeza", "limpeza")
 
 

@@ -133,6 +133,11 @@ jobs:
         with:
           name: pacote-arch
           path: dist/
+      - name: Carimbar a versão  # a mesma dos pacotes, para o teste saber que número esperar
+        if: inputs.versao != ''
+        env:
+          VERSAO: ${{ inputs.versao }}
+        run: bash ferramentas/carimbar.sh "$VERSAO"
       - name: Instalar, abrir e passar por todas as telas
         run: |
           # Baixar o sistema às vezes falha: tenta de novo antes de desistir.

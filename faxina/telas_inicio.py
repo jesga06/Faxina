@@ -161,7 +161,7 @@ class VisaoGeral(Adw.Bin):
             self.janela.abrir(destino)
 
     def mostrar_limpeza(self, tamanhos):
-        self.receber("limpeza", verificacao.de_limpeza(sum(tamanhos[c.id] for c in limpeza.CATEGORIAS if c.marcada)))
+        self.receber("limpeza", verificacao.de_limpeza(sum(tamanhos[c.id] for c in limpeza.categorias() if c.marcada)))
 
     def estreitar(self, sim):
         direcao = Gtk.Orientation.VERTICAL if sim else Gtk.Orientation.HORIZONTAL
@@ -287,6 +287,10 @@ class Atualizacoes(Adw.Bin):
         n = len(b.itens)
         self.botao.set_visible(bool(n))
         quando = time.strftime("Última busca em %d/%m às %H:%M.", time.localtime(b.quando)) if b.quando else ""
+        if not n and not b.erros and fontes.base_nixos():
+            self.titulo.set_label("Nada para atualizar por aqui")
+            self.frase.set_label("O NixOS e os programas dele se atualizam pela sua configuração, fora do Faxina. Aqui aparecem os Flatpaks.")
+            return
         if not n:
             self.titulo.set_label("Não deu para ver tudo" if b.erros else "Tudo atualizado")
             self.frase.set_label("Confira a internet e tente de novo." if b.erros else quando)

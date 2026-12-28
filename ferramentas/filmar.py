@@ -55,7 +55,7 @@ def roteiro(j):
     yield 2.0
     t["limpeza"].botao.emit("clicked")
     yield 2.6
-    soma = sum(i.tamanho for c in limpeza.CATEGORIAS if c.marcada for i in limpeza.itens(c.id))
+    soma = sum(i.tamanho for c in limpeza.categorias() if c.marcada for i in limpeza.itens(c.id))
     from faxina.telas import tamanho
     apertar(j.get_visible_dialog(), f"Apagar {tamanho(soma)}")
     yield 7.4

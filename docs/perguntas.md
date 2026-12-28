@@ -20,9 +20,9 @@ Não. Não há conta, estatística nem propaganda.
 
 Ao abrir, no máximo uma vez por hora, ele pergunta ao GitHub qual é a versão mais nova do Faxina. É como visitar a página do projeto: o GitHub vê o endereço da sua internet, e mais nada. Se preferir, desligue **Procurar sozinho** no fim da tela Atualizações e use o botão só quando quiser.
 
-### Funciona no Fedora, no Arch ou no openSUSE?
+### Funciona no Fedora, no Arch, no NixOS ou no openSUSE?
 
-No **Fedora com DNF5** e no **Arch** (e derivados), sim. No openSUSE e em outras famílias, ainda não. Preferi suportar bem alguns sistemas a funcionar pela metade em todos.
+No **Fedora com DNF5**, no **Arch** (e derivados) e no [**NixOS**](nixos.md), sim. No openSUSE e em outras famílias, ainda não. Preferi suportar bem alguns sistemas a funcionar pela metade em todos.
 
 ### Funciona no Bazzite ou no Silverblue?
 

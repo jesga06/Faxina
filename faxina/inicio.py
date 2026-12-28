@@ -3,9 +3,11 @@
 
 import glob
 import os
+import shutil
 import tempfile
 from dataclasses import dataclass
 
+from . import nix
 from .fontes import aparece_no_menu, ler_desktop
 
 CHAVE = "X-GNOME-Autostart-enabled"
@@ -46,9 +48,17 @@ def ligado(d):
     return d.get("Hidden", "").lower() != "true" and d.get(CHAVE, "true").lower() != "false"
 
 
-def listar(usuario=None, sistema="/etc/xdg/autostart"):
+def pastas_do_sistema():
+    """Da que vale menos para a que vale mais."""
+    if not nix.base():
+        return ["/etc/xdg/autostart"]
+    pastas = (os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":") + [nix.PROGRAMAS + "/etc/xdg"]
+    return [p + "/autostart" for p in reversed(list(dict.fromkeys(filter(None, pastas))))]
+
+
+def listar(usuario=None, sistema=None):
     itens = {}
-    for pasta in (sistema, usuario or pasta_usuario()):  # o do usuário vale mais
+    for pasta in (*([sistema] if sistema else pastas_do_sistema()), usuario or pasta_usuario()):  # o do usuário vale mais
         for caminho in glob.glob(os.path.join(pasta, "*.desktop")):
             d = ler_desktop(caminho)
             # Hidden aqui significa desligado, então não esconde o item da lista.
@@ -83,8 +93,12 @@ def definir(texto, valores):
 
 def gravar(origem, nome, ativo, usuario=None):
     pasta = usuario or pasta_usuario()
+    if nix.da_loja(os.path.join(pasta, nome)):
+        raise ValueError("Este item vem da configuração do Home Manager. Mude por lá, senão ele volta sozinho.")
     with open(origem, encoding="utf-8") as arq:
-        texto = definir(arq.read(), {CHAVE: "true" if ativo else "false", "Hidden": "false"})
+        # Hidden é o que todos entendem. A outra chave é do GNOME, e o systemd, que abre estes itens em várias áreas de trabalho, não a lê.
+        valores = {CHAVE: "true" if ativo else "false", "Hidden": "false" if ativo else "true"}
+        texto = nix.sem_endereco(definir(arq.read(), valores), shutil.which)
     os.makedirs(pasta, exist_ok=True)
     fd, temporario = tempfile.mkstemp(dir=pasta, prefix=".faxina-")
     try:
@@ -98,7 +112,25 @@ def gravar(origem, nome, ativo, usuario=None):
         raise
 
 
+def so_muda_a_chave(copia, original):
+    """A cópia é a do Faxina? Ela só difere do original nas linhas de ligar e desligar, e no endereço dentro da loja do Nix."""
+    def resto(caminho):
+        with open(caminho, encoding="utf-8") as arq:
+            texto = nix.sem_endereco(arq.read(), lambda _: True)
+        return [x.strip() for x in texto.splitlines() if x.strip() and x.split("=", 1)[0].strip() not in (CHAVE, "Hidden")]
+    try:
+        return resto(copia) == resto(original)
+    except (OSError, ValueError):
+        return False
+
+
 def alternar(item, ativo, usuario=None):
+    copia = os.path.join(usuario or pasta_usuario(), item.arquivo)
+    do_sistema = [c for p in pastas_do_sistema() if os.path.isfile(c := os.path.join(p, item.arquivo))]
+    if ativo and nix.base() and os.path.isfile(copia) and not nix.da_loja(copia) and do_sistema \
+            and ligado(ler_desktop(do_sistema[-1])) and so_muda_a_chave(copia, do_sistema[-1]):
+        os.unlink(copia)  # o do sistema acompanha as atualizações, e a cópia guardaria um endereço velho
+        return
     gravar(item.origem, item.arquivo, ativo, usuario)
 
 

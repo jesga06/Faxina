@@ -52,9 +52,10 @@ class NovaVersao(Gtk.Box):
         if self.trocada:
             titulo, frase, botao = f"Faxina {self.versao} instalado", "Feche e abra de novo para começar a usar", "Abrir de novo"
         elif nova:
-            pela_pasta = novaversao.forma() == novaversao.PASTA
-            titulo, botao = f"Saiu o Faxina {self.versao}", "Baixar" if pela_pasta else "Atualizar"
-            frase = f"Você usa o {VERSAO}. " + ("Este abre de uma pasta, então a troca é pela página do projeto." if pela_pasta else "Suas preferências e seus backups continuam.")
+            como, botao = {novaversao.PASTA: ("Este abre de uma pasta, então a troca é pela página do projeto.", "Baixar"),
+                           novaversao.NIX: ("Este veio do Nix, então quem troca é ele: atualize por onde você instalou.", "Ver")}.get(
+                               novaversao.forma(), ("Suas preferências e seus backups continuam.", "Atualizar"))
+            titulo, frase = f"Saiu o Faxina {self.versao}", f"Você usa o {VERSAO}. {como}"
         else:
             titulo, botao = f"Faxina {VERSAO}", "Procurar versão nova"
             frase = time.strftime("Nenhuma versão nova até %d/%m às %H:%M", time.localtime(self.quando)) if self.quando else "Veja se já saiu uma versão mais nova"
@@ -74,7 +75,7 @@ class NovaVersao(Gtk.Box):
             self.reabrir()
         elif not self.ha_nova():
             self.procurar()
-        elif novaversao.forma() == novaversao.PASTA:
+        elif novaversao.forma() in (novaversao.PASTA, novaversao.NIX):
             self.abrir_pagina()
         else:
             self.confirmar()

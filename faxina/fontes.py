@@ -15,7 +15,7 @@ import time
 import unicodedata
 from dataclasses import dataclass, field
 
-from . import arch
+from . import arch, nix
 
 DEB, RPM, PACMAN, FLATPAK, SNAP, APPIMAGE, LOCAL = "deb", "rpm", "pacman", "flatpak", "snap", "appimage", "local"
 SISTEMA = (DEB, RPM, PACMAN)
@@ -93,7 +93,7 @@ class Falha(Exception):
     """A remoção não deu certo; a mensagem pode ser mostrada na tela."""
 
 
-NAO_SUPORTADO = ("O Faxina é feito para Ubuntu, Debian e derivados (como Zorin e Mint), Fedora com DNF5, ou Arch e derivados. "
+NAO_SUPORTADO = ("O Faxina é feito para Ubuntu, Debian e derivados (como Zorin e Mint), Fedora com DNF5, Arch e derivados, ou NixOS. "
                  "Neste sistema, ele não conseguiria ver nem atualizar os programas direito, então prefere não abrir.")
 SO_DEBIAN = NAO_SUPORTADO
 ATOMICO = ("Este é um sistema atômico, como o Bazzite e o Silverblue. Nele, a parte principal fica protegida e os programas são "
@@ -105,12 +105,17 @@ def base_arch():
     return arch.base()
 
 
+def base_nixos():
+    return nix.base()
+
+
+# No NixOS dá para instalar o apt e o dnf5 como programas comuns, e eles não mandam em nada.
 def base_debian():
-    return not base_arch() and bool(shutil.which("apt-get") and shutil.which("dpkg-query"))
+    return not base_arch() and not base_nixos() and bool(shutil.which("apt-get") and shutil.which("dpkg-query"))
 
 
 def base_fedora():
-    return not base_arch() and bool(shutil.which("dnf5") and shutil.which("rpm"))
+    return not base_arch() and not base_nixos() and bool(shutil.which("dnf5") and shutil.which("rpm"))
 
 
 def atomico():
@@ -119,7 +124,7 @@ def atomico():
 
 
 def suportado():
-    return not atomico() and (base_debian() or base_fedora() or base_arch())
+    return not atomico() and (base_debian() or base_fedora() or base_arch() or base_nixos())
 
 
 def motivo_da_recusa():
@@ -335,6 +340,16 @@ def nomes_do_atalho(caminho, d):
     return [n for n in (os.path.basename(caminho).removesuffix(".desktop"), programa, d.get("StartupWMClass", "")) if n]
 
 
+def nomes_do_nix():
+    """Os programas que vieram do Nix não entram na lista de aplicativos, mas usam as próprias pastas como qualquer outro."""
+    achados = set()
+    for perfil in nix.perfis():
+        achados.update(map(os.path.basename, glob.glob(perfil + "/bin/*")))
+        for caminho in glob.glob(perfil + "/share/applications/*.desktop"):
+            achados.update(nomes_do_atalho(caminho, ler_desktop(caminho)))
+    return {x for n in map(str.casefold, achados) for x in (n, n.removesuffix("-stable"))}
+
+
 # ---------- listas ----------
 
 def interpretar_donos(saida):
@@ -543,8 +558,8 @@ def listar_local(atalhos=None):
     apps = []
     for caminho in sorted(glob.glob(os.path.join(atalhos, "*.desktop"))):
         d = ler_desktop(caminho)
-        if os.path.basename(caminho) == "local.faxina.Faxina.desktop" or not aparece_no_menu(d):
-            continue
+        if os.path.basename(caminho) == "local.faxina.Faxina.desktop" or not aparece_no_menu(d) or nix.da_loja(caminho):
+            continue  # o que veio do Home Manager volta sozinho, e sai pela configuração
         try:
             partes = shlex.split(d.get("Exec", ""))
         except ValueError:
@@ -731,7 +746,10 @@ def ainda_instalado(app):
 
 # Os avisos mais comuns do apt, do dnf5, do pacman, do flatpak, do snap e do pkexec, do mais específico para o mais geral.
 CONHECIDOS = [
+    # Sem ninguém para mostrar a janela, o pkexec tenta o terminal. Aberto pelo menu, o Faxina não tem um.
+    (r"textual authentication agent|local authentication agent|No authentication agent", "O sistema não abriu a janela da senha. Sair da conta e entrar de novo costuma resolver."),
     (r"Not authorized|authentication failed|incorrect password", "A senha não foi aceita."),
+    (r"must be setuid root", "O NixOS não deixou pedir a senha. Ligue security.polkit.enablePkexecWrapper na configuração do sistema, refaça e tente de novo."),
     (r"Could not get lock|unable to lock database|Unable to acquire the dpkg|Waiting for process with pid|is another process using it|has .+ change in progress",
      "Outro programa está instalando ou atualizando algo agora. Espere ele terminar e tente de novo."),
     (r"dpkg was interrupted", "Uma instalação antiga ficou pela metade. Abra o Terminal e rode: sudo dpkg --configure -a"),

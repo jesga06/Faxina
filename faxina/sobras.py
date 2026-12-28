@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 
 from . import config, limpeza
-from .fontes import APPIMAGE, LOCAL, SISTEMA, rodar
+from .fontes import APPIMAGE, LOCAL, SISTEMA, nomes_do_nix, rodar
 
 CONFIGURACOES, DADOS, CACHE, SERVICO, INICIO = "Configurações", "Dados", "Cache", "Serviço", "Inicialização"
 
@@ -70,39 +70,57 @@ def procurar(app, instalados=()):
     """Sobras prováveis. Nomes usados também por outro aplicativo instalado são descartados."""
     if app.tipo not in (*SISTEMA, APPIMAGE, LOCAL):
         return []  # Flatpak e Snap têm pasta própria, tratada na remoção
-    de_outros = set()
+    de_outros = nomes_do_nix()
     for outro in instalados:
         if (outro.tipo, outro.id) != (app.tipo, app.id):
             de_outros |= nomes(outro)
     meus = nomes(app) - de_outros
+    montagens = limpeza._ler_montagens_ou_none()
+    if montagens is None:
+        return []
     achados = {}
 
     def juntar(caminho, tipo, ativo=False):
+        if limpeza._e_remoto_em(caminho, montagens):
+            return
         if os.path.lexists(caminho) and caminho not in achados:
             achados[caminho] = Sobra(tipo, caminho, limpeza.ocupado(caminho), ativo)
 
     for pasta, tipo in ((".config", CONFIGURACOES), (".local/share", DADOS), (".local/state", DADOS), (".cache", CACHE)):
-        for c in limpeza.dentro(casa(pasta)):
+        base_p = casa(pasta)
+        if limpeza._e_remoto_em(base_p, montagens):
+            continue
+        for c in limpeza.dentro(base_p):
             if os.path.basename(c).casefold() in meus:
                 juntar(c, tipo)
-    for c in limpeza.dentro(casa()):
-        nome = os.path.basename(c)
-        if nome.startswith(".") and nome[1:].casefold() in meus:
-            juntar(c, DADOS)
+    home_p = casa()
+    if not limpeza._e_remoto_em(home_p, montagens):
+        for c in limpeza.dentro(home_p):
+            nome = os.path.basename(c)
+            if nome.startswith(".") and nome[1:].casefold() in meus:
+                juntar(c, DADOS)
     for n in meus:
         for caminho, tipo in CONHECIDAS.get(n, []):
             juntar(casa(caminho), tipo)
 
-    arquivos = [app.id, *app.atalhos] if app.tipo not in SISTEMA else []
-    for c in glob.glob(casa(".config/systemd/user/*.service")):
-        unidade = os.path.basename(c)
-        if unidade.removesuffix(".service").casefold() in meus or executa(c, arquivos):
-            juntar(c, SERVICO, rodar(["systemctl", "--user", "is-enabled", "--", unidade]).stdout.strip() == "enabled")
-    for c in glob.glob(casa(".config/autostart/*.desktop")):
-        if os.path.basename(c).removesuffix(".desktop").casefold() in meus or executa(c, arquivos):
-            juntar(c, INICIO)
-
     protegidas = [*limpeza.sempre_protegidas(), *config.protegidas()]
+    arquivos = [app.id, *app.atalhos] if app.tipo not in SISTEMA else []
+    svc_dir = casa(".config/systemd/user")
+    if not limpeza._e_remoto_em(svc_dir, montagens):
+        for c in glob.glob(os.path.join(svc_dir, "*.service")):
+            if limpeza._e_remoto_em(c, montagens):
+                continue
+            unidade = os.path.basename(c)
+            if unidade.removesuffix(".service").casefold() in meus or executa(c, arquivos):
+                juntar(c, SERVICO, rodar(["systemctl", "--user", "is-enabled", "--", unidade]).stdout.strip() == "enabled")
+    auto_dir = casa(".config/autostart")
+    if not limpeza._e_remoto_em(auto_dir, montagens):
+        for c in glob.glob(os.path.join(auto_dir, "*.desktop")):
+            if limpeza._e_remoto_em(c, montagens):
+                continue
+            if os.path.basename(c).removesuffix(".desktop").casefold() in meus or executa(c, arquivos):
+                juntar(c, INICIO)
+
     removidos = set(arquivos)
     livres = [s for s in achados.values() if s.caminho not in removidos and not limpeza.e_protegido(s.caminho, protegidas)]
     ordem = [CONFIGURACOES, DADOS, CACHE, SERVICO, INICIO]
@@ -114,7 +132,7 @@ def remover(escolhidas):
     protegidas = [*limpeza.sempre_protegidas(), *config.protegidas()]
     ficaram, mexeu = [], False
     for s in escolhidas:
-        if limpeza.e_protegido(s.caminho, protegidas):
+        if limpeza.e_remoto(s.caminho) or limpeza.tem_montagem(s.caminho) or limpeza.e_protegido(s.caminho, protegidas):
             ficaram.append(s.caminho)
             continue
         if s.tipo == SERVICO:

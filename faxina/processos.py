@@ -9,6 +9,7 @@ import signal
 import time
 from dataclasses import dataclass, field
 
+from . import nix
 from .fontes import aparece_no_menu, ler_desktop
 
 # Encerrar um destes derruba a sessão, o som ou o próprio Faxina.
@@ -23,6 +24,10 @@ PROTEGIDOS = {
     "cinnamon", "cinnamon-launcher", "nemo-desktop", "muffin", "plasmashell", "kded5", "kded6", "ksmserver", "startplasma-x11", "startplasma-wayland",
     "wrapper-1.0", "wrapper-2.0", "thunar-volman", "tumblerd", "nm-applet", "blueman-applet", "gpg-agent", "gsettings-helper", "crashhelper",
     "xfwm4", "xfdesktop", "xfsettingsd", "xfconfd", "Thunar", "marco", "caja", "openbox", "budgie-wm", "budgie-panel", "budgie-daemon",
+    # Hyprland e parecidos, comuns no Arch e no NixOS. O start-hyprland abre a sessão, e o hyprpolkitagent pede as senhas.
+    # Fechar o nixos-rebuild no meio deixaria a troca pela metade.
+    # O xsession é quem abre a sessão gráfica no NixOS.
+    "xsession", "xsession-wrapper", "Hyprland", "start-hyprland", "hyprpolkitagent", "sway", "niri", "river", "greetd", "nix", "nixos-rebuild", "home-manager",
 }
 PREFIXOS_PROTEGIDOS = ("gnome-shell-", "gsd-", "gvfs", "ibus", "xdg-", "goa-", "evolution-", "tracker-", "zorin-", "flatpak-",
                        "cinnamon-", "csd-", "kwin_", "org_kde_powerdevil", "polkit-", "glycin-", "xfce4-", "mate-", "lxqt-")
@@ -72,8 +77,22 @@ def protegido(nome):
 
 def pastas_de_atalhos():
     casa = os.path.expanduser("~/.local/share")
+    do_nix = os.environ.get("XDG_DATA_DIRS", "").split(":") if nix.base() else []
     return [p + "/applications" for p in (casa, casa + "/flatpak/exports/share", "/var/lib/flatpak/exports/share",
-                                          "/var/lib/snapd/desktop", "/usr/local/share", "/usr/share")]
+                                          "/var/lib/snapd/desktop", "/usr/local/share", "/usr/share", *filter(None, do_nix))]
+
+
+def sem_embrulho(nome):
+    """O Nix embrulha os programas: `.firefox-wrapped` é o Firefox. Um arquivo solto na loja traz o código dela na frente."""
+    nome = re.sub(r"^[0-9a-z]{32}-(?=.)", "", nome)
+    m = re.fullmatch(r"\.(.+)-wrapped_*", nome)
+    return m[1] if m else nome
+
+
+def nome_do_processo(comm):
+    """O nome que o sistema dá vem cortado em 15 letras: `.firefox-wrappe` também é o Firefox."""
+    m = re.fullmatch(r"\.(.+?)(-(w(r(a(p(p(ed?)?)?)?)?)?)?)?", comm) if len(comm) == 15 else None
+    return m[1] if m else sem_embrulho(comm)
 
 
 # Programas que só abrem outros: o nome deles não identifica o aplicativo.
@@ -139,8 +158,8 @@ class Leitor:
             return comm
         nome = os.path.basename(partes[0].split(" ")[0]) or comm
         if re.match(r"(python|node|perl|bash|sh)[\d.]*$", nome) and len(partes) > 1 and not partes[1].startswith("-"):
-            return os.path.basename(partes[1]) or nome
-        return nome
+            return sem_embrulho(os.path.basename(partes[1])) or nome
+        return sem_embrulho(nome)
 
     @staticmethod
     def flatpak(base):

@@ -187,6 +187,8 @@ def buscar_de_novo():
         if not shutil.which("checkupdates"):
             raise Falha("Para procurar novidades sem mexer no sistema, falta o pacman-contrib. Abra o Terminal e rode: sudo pacman -S pacman-contrib")
         return  # a própria busca já baixa a lista, sem senha
+    if fontes.base_nixos():
+        return  # só o Flatpak se atualiza por aqui, e a busca dele também não pede senha
     partes = []
     if fontes.base_debian():
         partes.append("/usr/bin/apt-get -o DPkg::Lock::Timeout=60 update")
@@ -291,6 +293,8 @@ def instalar(itens, ao_andar=lambda fracao, frase: None):
         r = rodar_vivo(c, ler)
         if r.returncode == 126:
             raise Cancelado()
+        if r.returncode == 127:  # é sempre do pkexec, antes de rodar: o roteiro só sai com 0 ou 1
+            raise Falha(resumo_erro(r) + " Nada foi atualizado.")
         if r.returncode != 0:
             falhas.append(resumo_erro(r))
     if FLATPAK in tipos:

@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Discord do Faxina
+    url: https://discord.com/invite/9AKK9VEHWb
+    about: Para conversar, tirar dúvidas e trocar ideias
   - name: Perguntas frequentes
     url: https://github.com/bezkyn/Faxina/blob/main/docs/perguntas.md
     about: Talvez a resposta já esteja aqui

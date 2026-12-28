@@ -4,6 +4,7 @@
 import re
 from dataclasses import dataclass
 
+from . import fontes
 from .fontes import Cancelado, Falha, resumo_erro, rodar
 
 # Sem estes, o computador pode não iniciar, conectar, pedir senha ou abrir a sessão.
@@ -164,6 +165,8 @@ def listar():
 def alternar(servico, ligar):
     if servico.essencial or not NOME.fullmatch(servico.id):
         raise Falha("Este serviço é essencial para o sistema.")
+    if fontes.base_nixos():
+        raise Falha("No NixOS, os serviços se ligam e desligam na configuração do sistema.")
     r = rodar(["pkexec", "/usr/bin/systemctl", "enable" if ligar else "disable", "--now", "--", servico.id], tempo=120)
     if r.returncode == 126:
         raise Cancelado()

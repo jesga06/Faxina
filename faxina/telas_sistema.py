@@ -132,9 +132,12 @@ class ListaDeChaves(Adw.Bin):
         self.estado = texto("Carregando…", "apoio", margin_top=28)
         tudo.append(self.lista)
         tudo.append(self.estado)
-        tudo.append(texto(self.NOTA, "apoio", "menor", wrap=True, justify=Gtk.Justification.CENTER))
+        tudo.append(texto(self.nota(), "apoio", "menor", wrap=True, justify=Gtk.Justification.CENTER))
         self.set_child(pagina(tudo, 696))
         self.connect("map", lambda *_: self.carregar())
+
+    def nota(self):
+        return self.NOTA
 
     def trocar(self, filtro):
         self.filtro = filtro
@@ -223,6 +226,9 @@ class Servicos(ListaDeChaves):
     NOTA = "Os serviços com cadeado são essenciais e não podem ser desligados aqui."
     ler, alternar = staticmethod(servicos.listar), staticmethod(servicos.alternar)
 
+    def nota(self):
+        return "No NixOS, os serviços se ligam e desligam na configuração do sistema. Aqui dá para ver o que está em execução." if fontes.base_nixos() else self.NOTA
+
     def passa(self, s):
         return self.filtro is None or (s.rodando if self.filtro == "rodando" else not s.ativado and not s.rodando)
 
@@ -231,7 +237,7 @@ class Servicos(ListaDeChaves):
 
     def descrever(self, s):
         estado = "Em execução" if s.rodando else "Parado"
-        return s.nome, f"{s.para_que}\nNome técnico: {s.curto} · {estado}", s.ativado, "Essencial" if s.essencial else ""
+        return s.nome, f"{s.para_que}\nNome técnico: {s.curto} · {estado}", s.ativado, "Essencial" if s.essencial else "Vem da configuração do NixOS" if fontes.base_nixos() else ""
 
     def pergunta(self, s):
         return f"Desligar {s.nome}?", ("Ele para agora e não inicia mais com o computador. "

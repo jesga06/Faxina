@@ -60,7 +60,7 @@ def css(escuro):
 .faxina switch:checked {{ background: #1c71d8; }}
 .faxina switch > slider, .faxina switch:checked > slider {{ background: #ffffff; }}
 .faxina checkbutton > check {{ background: {c['janela']}; border: 1px solid {c['trilho']}; box-shadow: none; }}
-.faxina checkbutton > check:checked {{ background: #1c71d8; border-color: #1c71d8; color: #ffffff; }}
+.faxina checkbutton > check:checked, .faxina checkbutton > check:indeterminate {{ background: #1c71d8; border-color: #1c71d8; color: #ffffff; }}
 .faxina .apoio {{ color: {c['apoio']}; }}
 .faxina .menor {{ font-size: 0.87em; }}
 .faxina .secao {{ font-weight: 700; }}
@@ -74,6 +74,9 @@ def css(escuro):
 .faxina .menu-lateral row.cabeca {{ color: {c['apoio']}; font-weight: 600; margin-top: 10px; }}
 .faxina .vassoura {{ color: {c['destaque']}; }}
 .faxina .total {{ font-size: 50px; font-weight: 800; }}
+.faxina .uso-disco trough, .faxina .uso-disco progress {{ min-height: 9px; border-radius: 5px; }}
+.faxina .uso-disco trough {{ background: alpha({c['texto']}, 0.12); }}
+.faxina .uso-disco progress {{ background: {c['destaque']}; }}
 .faxina .numero {{ font-feature-settings: "tnum"; }}
 .faxina .forte {{ font-weight: 700; }}
 .faxina .principal {{ background: #1c71d8; color: #ffffff; font-weight: 600; border-radius: 9px; padding: 10px 18px; }}

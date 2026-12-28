@@ -4,3 +4,7 @@ telas/
 dist/
 fotos/
 .ruff_cache/
+
+# O nix build deixa este atalho para o que montou.
+result
+result-*

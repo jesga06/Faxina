@@ -10,6 +10,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 sys.dont_write_bytecode = True
+CACHE = "/var/cache/pacman/pkg"
 obra = tempfile.mkdtemp()
 os.chmod(obra, 0o755)
 os.environ["HOME"] = os.path.join(obra, "casa")
@@ -84,7 +85,7 @@ print("sem ser administrador:", rodar("runuser", "-u", "nobody", "--", "pacman",
 
 passo("backup, remover e restaurar, com o arquivo que o pacman guardou")
 g = app("galculator")
-shutil.copy2(lista, arch.CACHE)
+shutil.copy2(lista, CACHE)
 b = backups.criar(g, previa.outros)
 print(sorted(os.listdir(b.pasta)), b.versao, b.dados["automaticos"])
 fontes.remover(g, esperados=previa.outros)
@@ -96,9 +97,9 @@ assert app("galculator") and "teste-meta" in arch.instalados() and arch.instalad
 
 passo("backup do que não está mais guardado: vem do arquivo histórico do Arch, com assinatura")
 rodar("pacman", "-R", "--noconfirm", "teste-meta")
-for c in os.listdir(arch.CACHE):
+for c in os.listdir(CACHE):
     if c.startswith("mousepad-"):
-        os.unlink(f"{arch.CACHE}/{c}")
+        os.unlink(f"{CACHE}/{c}")
 m = app("mousepad")
 b = backups.criar(m)
 print(sorted(os.listdir(b.pasta)))
@@ -122,7 +123,7 @@ assert app("da-aur").escopo == "aur"
 
 passo("limpeza")
 rodar("pacman", "-U", "--noconfirm", "--asdeps", montar("peca-solta", "1.0"))
-shutil.copy2(montar("peca-solta", "0.5"), arch.CACHE)  # versão que não está em uso
+shutil.copy2(montar("peca-solta", "0.5"), CACHE)  # versão que não está em uso
 soltos, velhos = limpeza.itens("sobras"), limpeza.itens("pacotes")
 print("sobras:", [(i.nome, i.detalhe) for i in soltos])
 print("pacotes velhos:", len(velhos), [(i.nome, i.detalhe) for i in velhos][:6])
@@ -132,7 +133,7 @@ assert ("peca-solta", "Versão 0.5-1") in {(i.nome, i.detalhe) for i in velhos}
 
 
 def guardados():
-    return {arch.FIM_DE_PACOTE.sub("", c) for c in os.listdir(arch.CACHE) if not c.endswith(".sig")}
+    return {arch.FIM_DE_PACOTE.sub("", c) for c in os.listdir(CACHE) if not c.endswith(".sig")}
 
 
 saem = {i.nome for i in soltos}

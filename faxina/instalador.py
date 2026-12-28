@@ -20,7 +20,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass, field
 
-from . import appimage, arch, espaco, fontes, orfas
+from . import appimage, arch, espaco, fontes, nix, orfas
 from .fontes import APPIMAGE, DEB, FLATPAK, PACMAN, RPM, SNAP, Cancelado, Falha, resumo_erro, rodar
 
 COMPACTADO, WINDOWS, ROTEIRO, CODIGO, PRONTO, FECHADO, OUTRO = (
@@ -152,8 +152,12 @@ def do_sistema():
     return PACMAN if fontes.base_arch() else DEB if fontes.base_debian() else RPM if fontes.base_fedora() else ""
 
 
+def tem_appimage():
+    return not fontes.base_nixos() or nix.abre_appimage()
+
+
 def serve_aqui(tipo):
-    return tipo == APPIMAGE or tipo == do_sistema() or (tipo in APOIO and tem_apoio(tipo))
+    return (tipo == APPIMAGE and tem_appimage()) or tipo == do_sistema() or (tipo in APOIO and tem_apoio(tipo))
 
 
 def maquina_do_elf(caminho):
@@ -170,7 +174,9 @@ def mesma_maquina(maquina, esta=None):
 def procure_por():
     """Que arquivo a pessoa deve baixar para este sistema."""
     final = FINAIS.get(do_sistema(), "")
-    nomes = [x for x in (final, "AppImage", "Flatpak" if tem_apoio(FLATPAK) else "") if x]
+    nomes = [x for x in (final, "AppImage" if tem_appimage() else "", "Flatpak" if tem_apoio(FLATPAK) else "") if x]
+    if not nomes:
+        return "um jeito de instalar no NixOS"
     return ", ".join(nomes[:-1]) + (" ou " if len(nomes) > 1 else "") + nomes[-1]
 
 
@@ -310,6 +316,9 @@ def olhar(caminho, veio_de="", pasta=None):
         if tipo == FLATPAK and _comeco(caminho, 7) != b"flatpak":
             _ler_flatpakref(a)  # o nome já ajuda a pessoa a saber o que é
         a.impede = sem_apoio(tipo) or f"Este programa é um {APOIO[tipo][0]}, e o seu computador ainda não tem o {APOIO[tipo][0]} instalado."
+        return a
+    if tipo == APPIMAGE and not tem_appimage():
+        a.impede = "No NixOS, um AppImage só abre depois de ligar programs.appimage na configuração do sistema, com enable e binfmt. Veja antes se o programa está no nixpkgs."
         return a
     if not serve_aqui(tipo):
         a.impede = f"Ele foi feito para {DE_QUEM[tipo]}. No seu computador, instalar à força poderia quebrar o sistema."
@@ -589,6 +598,9 @@ def tem_apoio(tipo):
 
 def sem_apoio(tipo):
     """Por que o Faxina não oferece instalar a peça neste sistema, ou vazio se oferece."""
+    if fontes.base_nixos():
+        return ("No NixOS, o Flatpak se liga na configuração do sistema, com services.flatpak.enable = true." if tipo == FLATPAK
+                else "Este programa é um Snap, e o NixOS não tem o Snap. Procure o programa no nixpkgs ou como Flatpak.")
     if tipo == SNAP and do_sistema() == PACMAN:
         return "Este programa é um Snap, e o Arch não traz o Snap nos repositórios oficiais. Procure o programa como AppImage, Flatpak ou na AUR."
     if tipo == SNAP and os.path.exists(BLOQUEIO_DO_MINT):
@@ -641,7 +653,7 @@ def instalar_flatpak(a):
     r = None if solto else rodar(["flatpak", "install", "-y", "--noninteractive", "--from", a.caminho], tempo=None)
     # Sem ninguém no terminal, o Flatpak nunca pede a senha: ele só recusa. Então quem pede é o Faxina.
     if solto or (r.returncode != 0 and "not allowed for user" in r.stderr):
-        r = rodar(["pkexec", "/bin/sh", "-c", INSTALAR_FLATPAK if solto else INSTALAR_FLATPAKREF, "faxina", a.caminho, a.soma], tempo=None)
+        r = rodar(["pkexec", "/bin/sh", "-c", nix.aqui(INSTALAR_FLATPAK if solto else INSTALAR_FLATPAKREF), "faxina", a.caminho, a.soma], tempo=None)
         if r.returncode == 126:
             raise Cancelado()
         if r.returncode == 3:

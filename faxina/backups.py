@@ -7,12 +7,13 @@ import json
 import os
 import re
 import shutil
+import stat
 import tarfile
 import time
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from . import arch, fontes
+from . import arch, fontes, nix
 from .fontes import APPIMAGE, DEB, FLATPAK, LOCAL, PACMAN, RPM, SNAP, App, Cancelado, Falha, resumo_erro, rodar
 from .sobras import CACHE, SERVICO
 
@@ -43,6 +44,11 @@ class Backup:
     tamanho: int
     dados: dict
 
+    @property
+    def baixa_de_novo(self):
+        """Vem da loja ao restaurar? O Flatpak que veio de um arquivo não: a cópia inteira está no backup."""
+        return self.app.tipo in (FLATPAK, SNAP) and not self.dados.get("arquivo")
+
 
 def raiz():
     return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "faxina", "backups")
@@ -54,9 +60,24 @@ def sha256(caminho):
 
 
 def peso(caminho):
+    from . import limpeza
+    montagens = limpeza._ler_montagens_ou_none()
+    if montagens is None or limpeza._e_remoto_em(caminho, montagens):
+        return 0
     if os.path.islink(caminho) or not os.path.isdir(caminho):
         return os.lstat(caminho).st_size if os.path.lexists(caminho) else 0
-    return sum(peso(os.path.join(p, n)) for p, _, arqs in os.walk(caminho) for n in arqs)
+    total = 0
+    for p, subpastas, arqs in os.walk(caminho):
+        subpastas[:] = [s for s in subpastas if not limpeza._e_remoto_em(os.path.join(p, s), montagens)]
+        for n in arqs:
+            arq = os.path.join(p, n)
+            if limpeza._e_remoto_em(arq, montagens):
+                continue
+            try:
+                total += os.lstat(arq).st_size
+            except OSError:
+                pass
+    return total
 
 
 def conferir_espaco(pasta, preciso):
@@ -76,15 +97,76 @@ def copiar(origem, destino):
         shutil.copy2(origem, destino)
 
 
+def _ler_regular_seguro(caminho):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(caminho, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return None
+        return os.fdopen(fd, "rb")
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _parar(erro):
+    """Pasta que não dá para ler para o backup: pela metade, ele só pareceria completo."""
+    if not isinstance(erro, FileNotFoundError):
+        raise erro
+
+
 def guardar_pasta(pasta, destino, ignorar=()):
     """Compacta uma pasta de dados. `ignorar` são subpastas de primeiro nível."""
+    from . import limpeza
+    montagens = limpeza._ler_montagens_ou_none()
+    pasta = os.path.normpath(os.path.abspath(pasta))
+    if montagens is None or limpeza._e_remoto_em(pasta, montagens) or limpeza._e_remoto_em(destino, montagens):
+        raise Falha("Esta pasta está em uma montagem remota ou não foi possível verificar as montagens.")
     base = os.path.basename(pasta)
-
-    def filtro(info):
-        partes = info.name.split("/")
-        return None if len(partes) > 1 and partes[1] in ignorar else info
+    pai = os.path.dirname(pasta)
     with tarfile.open(destino, "w:gz", compresslevel=3) as tar:
-        tar.add(pasta, arcname=base, filter=filtro)
+        raiz_info = tar.gettarinfo(pasta, arcname=base)
+        if raiz_info is not None:
+            tar.addfile(raiz_info)
+        if os.path.islink(pasta):
+            return
+        for p, subpastas, arqs in os.walk(pasta, onerror=_parar):
+            rel_p = os.path.relpath(p, pasta)
+            em_topo = rel_p == "."
+            subpastas[:] = sorted(
+                s for s in subpastas
+                if not (em_topo and s in ignorar)
+                and not limpeza._e_remoto_em(os.path.join(p, s), montagens)
+            )
+            for s in subpastas:
+                full_s = os.path.join(p, s)
+                arc_s = os.path.relpath(full_s, pai)
+                info_s = tar.gettarinfo(full_s, arcname=arc_s)
+                if info_s is not None:
+                    tar.addfile(info_s)
+            for n in sorted(arqs):
+                if em_topo and n in ignorar:
+                    continue
+                full_a = os.path.join(p, n)
+                if limpeza._e_remoto_em(full_a, montagens):
+                    continue
+                arc_a = os.path.relpath(full_a, pai)
+                info = tar.gettarinfo(full_a, arcname=arc_a)
+                if info is None:
+                    continue
+                if info.isreg():
+                    try:
+                        arq = _ler_regular_seguro(full_a)
+                    except FileNotFoundError:
+                        continue  # sumiu no meio do caminho
+                    if arq is None:
+                        continue
+                    with arq:
+                        info.size = os.fstat(arq.fileno()).st_size
+                        tar.addfile(info, arq)
+                else:
+                    tar.addfile(info)
 
 
 def criar_deb(app, outros, pasta, cache="/var/cache/apt/archives"):
@@ -224,15 +306,71 @@ def criar_appimage(app, pasta):
 
 def guardar_sobras(sobras, pasta):
     """Guarda configurações e dados escolhidos. Cache não entra: o programa recria."""
-    casa = os.path.expanduser("~")
-    entram = [s for s in sobras if s.tipo != CACHE]
+    from . import limpeza
+    casa = os.path.abspath(os.path.expanduser("~"))
+    montagens = limpeza._ler_montagens_ou_none()
+    if montagens is None:
+        raise Falha("Não foi possível verificar as montagens do sistema.")
+    if limpeza._e_remoto_em(pasta, montagens):
+        raise Falha("A pasta dos backups está em uma pasta de rede ou na nuvem.")
+    entram = []
+    vistas = []
+    for s in sorted(sobras, key=lambda x: (len(os.path.abspath(x.caminho)), os.path.abspath(x.caminho))):
+        if s.tipo == CACHE or limpeza._e_remoto_em(s.caminho, montagens):
+            continue
+        cam = os.path.normpath(os.path.abspath(s.caminho))
+        rel = os.path.relpath(cam, casa)
+        if rel in (".", "..") or rel.startswith(".." + os.sep) or os.path.isabs(rel):
+            continue
+        if any(cam == v or cam.startswith(v + os.sep) for v in vistas):
+            continue
+        vistas.append(cam)
+        entram.append((s, cam))
     if not entram:
         return []
-    conferir_espaco(pasta, sum(s.tamanho for s in entram))
+    conferir_espaco(pasta, sum(s.tamanho for s, _ in entram))
     with tarfile.open(f"{pasta}/sobras.tar.gz", "w:gz", compresslevel=3) as tar:
-        for s in entram:
-            tar.add(s.caminho, arcname=os.path.relpath(s.caminho, casa))
-    return [{"caminho": os.path.relpath(s.caminho, casa), "servico": s.tipo == SERVICO, "ativo": s.ativo} for s in entram]
+        for s, cam in entram:
+            if os.path.isdir(cam) and not os.path.islink(cam):
+                for p, subpastas, arqs in os.walk(cam, onerror=_parar):
+                    arc_p = os.path.relpath(p, casa)
+                    info_p = tar.gettarinfo(p, arcname=arc_p)
+                    if info_p is not None:
+                        tar.addfile(info_p)
+                    manter = []
+                    for d in sorted(subpastas):
+                        full_d = os.path.join(p, d)
+                        if limpeza._e_remoto_em(full_d, montagens):
+                            continue
+                        if os.path.islink(full_d):
+                            info_d = tar.gettarinfo(full_d, arcname=os.path.relpath(full_d, casa))
+                            if info_d is not None:
+                                tar.addfile(info_d)
+                            continue
+                        manter.append(d)
+                    subpastas[:] = manter
+                    for n in arqs:
+                        full = os.path.join(p, n)
+                        if limpeza._e_remoto_em(full, montagens):
+                            continue
+                        info = tar.gettarinfo(full, arcname=os.path.relpath(full, casa))
+                        if info is None:
+                            continue
+                        if info.isreg():
+                            try:
+                                arq = _ler_regular_seguro(full)
+                            except FileNotFoundError:
+                                continue  # sumiu no meio do caminho
+                            if arq is None:
+                                continue
+                            with arq:
+                                info.size = os.fstat(arq.fileno()).st_size
+                                tar.addfile(info, arq)
+                        else:
+                            tar.addfile(info)
+            else:
+                tar.add(cam, arcname=os.path.relpath(cam, casa), recursive=False)
+    return [{"caminho": os.path.relpath(cam, casa), "servico": s.tipo == SERVICO, "ativo": s.ativo} for s, cam in entram]
 
 
 def criar(app, outros=(), apagar_dados=False, sobras=()):
@@ -372,7 +510,7 @@ def reinstalar(backup, elevar):
         if app.escopo == "user":
             executar(["flatpak", "install", "-y", "--noninteractive", "--user", "--bundle", arquivo], False)
         else:
-            executar([*elevar, "/bin/sh", "-c", instalador.INSTALAR_FLATPAK, "faxina", arquivo, dados["somas"][SOLTO]], True)
+            executar([*elevar, "/bin/sh", "-c", nix.aqui(instalador.INSTALAR_FLATPAK), "faxina", arquivo, dados["somas"][SOLTO]], True)
     elif app.tipo == FLATPAK:
         executar(["flatpak", "install", "-y", "--noninteractive", escopo_flatpak(app.escopo), dados["origem"], dados["ref"]], False)
     elif app.tipo == SNAP:

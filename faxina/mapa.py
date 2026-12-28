@@ -10,7 +10,7 @@ import stat
 import time
 from dataclasses import dataclass, field
 
-from . import arch, config, espaco, limpeza, repetidos
+from . import arch, config, espaco, limpeza, nix, repetidos
 from .fontes import Falha, e_appimage
 
 PODE, CONFIRA, NAO = "pode", "confira", "nao"
@@ -216,7 +216,11 @@ def olhar_sistema(total):
                 soma += espaco.percorrer(c, aparelho, vistos) if stat.S_ISDIR(s.st_mode) else s.st_blocks * 512
         if soma:
             itens.append(Item(nome, "", soma, True, NAO, motivo, destino=destino))
-    if (resto := total - sum(i.tamanho for i in itens)) > 0:
+    if (resto := total - sum(i.tamanho for i in itens)) > 0 and os.path.isdir(nix.LOJA):
+        # Medir a loja leva minutos, e o número só mudaria de nome. Quem sabe o que pode sair dela é o próprio Nix.
+        itens.append(Item("Nix e outras partes do sistema", "", resto, True, NAO, "A maior parte costuma ser a loja do Nix, em /nix/store, onde ficam os programas e as versões "
+                          "anteriores do sistema. Apagar algo de lá à mão quebra os programas."))
+    elif resto > 0:
         itens.append(Item("Outras partes do sistema", "", resto, True, NAO, "Registros, bancos de dados e arquivos que o sistema mantém sozinho. O que dá para "
                           "limpar com segurança aparece na tela Limpeza.", destino="limpeza"))
     return sorted((i for i in itens if i.tamanho >= 10**6), key=lambda i: -i.tamanho)

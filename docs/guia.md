@@ -18,7 +18,7 @@ Marque o que quer limpar e clique em **Limpar selecionados**. Antes de qualquer 
 
 ![Revisão antes de apagar](imagens/revisao.png)
 
-Na dúvida, fique com o que já vem marcado. A [lista completa do que cada categoria apaga](o-que-e-apagado.md) está em outra página.
+Use **Padrão** para voltar ao que já vem marcado ou **Nenhum** para desmarcar tudo de uma vez. Na janela de revisão, dá para desmarcar itens individuais dentro de cada categoria (exceto as que o sistema limpa em bloco). Na dúvida, fique com o que já vem marcado. A [lista completa do que cada categoria apaga](o-que-e-apagado.md) está em outra página.
 
 ### Sobras de programas removidos
 
@@ -131,7 +131,7 @@ Antes de instalar, o Faxina mostra o que entra, o que sai e quanto ocupa:
 
 - **Não dá para confirmar quem fez** aparece na maioria dos arquivos baixados. Não quer dizer que é perigoso, mas o Faxina não consegue garantir. Baixe sempre do site oficial.
 - **Arquivo de outro sistema** não é instalado. Converter um pacote de um sistema para outro é um jeito conhecido de quebrar o computador.
-- **Flatpak e Snap** precisam de uma peça do sistema. Se ela faltar, o Faxina oferece instalar e continua daí. O Snap tem duas exceções: o Linux Mint bloqueia de propósito, e o Arch não tem nos repositórios oficiais. Nesses dois, ele explica e sugere outro caminho.
+- **Flatpak e Snap** precisam de uma peça do sistema. Se ela faltar, o Faxina oferece instalar e continua daí. O Snap tem três exceções: o Linux Mint bloqueia de propósito, o Arch não tem nos repositórios oficiais, e o NixOS não tem o Snap. Nesses três, ele explica e sugere outro caminho.
 - **AppImage** vai para a pasta `AppImages`, na sua pasta pessoal, e entra no menu. Não precisa de senha.
 - **`.run`, `.sh` e `.exe`** não são instalados, e ele explica o motivo.
 
@@ -148,6 +148,8 @@ O que o Faxina fez, dia por dia. Só existe no seu computador, e você pode apag
 ## Avançado
 
 Fica recolhido de propósito. Tem **Processos**, **Serviços**, **Repositórios** e **Este computador**. O que é essencial aparece com um cadeado e não pode ser desligado. Se não souber o que uma linha faz, deixe como está.
+
+No NixOS, algumas telas mudam: veja [o que é diferente](nixos.md).
 
 ## Preferências
 

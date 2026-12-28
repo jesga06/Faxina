@@ -70,11 +70,16 @@ def alerta(ident):
 
 def ultima_mudanca(caminho):
     """A data mais nova entre os arquivos. Pastas não contam: abrir ou copiar já muda a data delas."""
+    montagens = limpeza._ler_montagens_ou_none()
+    if montagens is None or limpeza._e_remoto_em(caminho, montagens):
+        return 0.0
     novo = 0.0
     try:
         if not os.path.isdir(caminho):
             return os.lstat(caminho).st_mtime
-        for pasta, _, arquivos in os.walk(caminho):
+        for pasta, subpastas, arquivos in os.walk(caminho):
+            subpastas[:] = [s for s in subpastas if not limpeza._e_remoto_em(os.path.join(pasta, s), montagens)]
+            arquivos = [a for a in arquivos if not limpeza._e_remoto_em(os.path.join(pasta, a), montagens)]
             for n in arquivos:
                 try:
                     novo = max(novo, os.lstat(os.path.join(pasta, n)).st_mtime)
@@ -86,7 +91,9 @@ def ultima_mudanca(caminho):
 
 
 def serve(caminho, protegidas):
-    return os.path.isdir(caminho) and not os.path.islink(caminho) and not limpeza.e_protegido(caminho, protegidas) and not limpeza.tem_montagem(caminho)
+    return (not limpeza.e_remoto(caminho) and not limpeza.tem_montagem(caminho)
+            and os.path.isdir(caminho) and not os.path.islink(caminho)
+            and not limpeza.e_protegido(caminho, protegidas))
 
 
 # ---------- Flatpak e Snap: cada programa tem a sua pasta ----------
@@ -94,7 +101,8 @@ def serve(caminho, protegidas):
 def flatpaks_instalados():
     """Tudo o que o Flatpak tem, inclusive as peças. None quando ele não respondeu: aí nada pode ser chamado de sobra."""
     if not shutil.which("flatpak"):
-        return set()
+        # Dá para tirar só o comando, e no NixOS basta mudar a configuração. Os programas ficam no disco e voltam com ele.
+        return {os.path.basename(c) for base in ("/var/lib/flatpak", casa(".local/share/flatpak")) for c in glob.glob(glob.escape(base) + "/app/*")}
     r = rodar(["flatpak", "list", "--columns=application"])
     return {x.strip() for x in r.stdout.splitlines() if x.strip()} if r.returncode == 0 else None
 
@@ -246,7 +254,7 @@ def do_sistema(protegidas, apps, erros, flats, snaps):
     removidos, pacotes = sabe
     pacotes = {p.casefold() for p in pacotes}
     de_apps = {n for a in apps for n in (*sobras.nomes(a), a.nome.casefold())} | {s.casefold() for s in snaps}
-    de_apps |= {p.casefold() for f in flats for p in f.split(".")}
+    de_apps |= {p.casefold() for f in flats for p in f.split(".")} | fontes.nomes_do_nix()
     candidatos = {}
     for origem in (removidos, removidos_faxina()):
         for nome, quando in origem.items():
@@ -296,6 +304,12 @@ def tirar(escolhidas):
     sairam, voltas, ficaram = [], [], []
     for o in escolhidas:
         for c in o.pastas:
+            if limpeza.e_remoto(c):
+                ficaram.append(f"{limpeza.curto(c)}: está em uma pasta remota ou na nuvem. O Faxina não apaga arquivos remotos.")
+                continue
+            if os.path.isdir(c) and not os.path.islink(c) and limpeza.tem_montagem(c):
+                ficaram.append(f"{limpeza.curto(c)}: contém outro disco ou pasta montada dentro dela.")
+                continue
             if c not in agora.get((o.tipo, o.id), ()):
                 ficaram.append(f"{limpeza.curto(c)}: mudou desde a lista. Pode ser que o programa tenha voltado.")
                 continue

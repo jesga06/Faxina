@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 
-from . import appimage, limpeza
+from . import appimage, limpeza, nix
 from .fontes import Falha, resumo_erro, rodar, tamanho_legivel
 
 ID = "local.faxina.Faxina"
@@ -26,6 +26,10 @@ def programa():
         return [arquivo]  # a pasta de dentro do AppImage muda a cada abertura
     if RAIZ == "/usr/share/faxina":
         return ["/usr/bin/faxina"]
+    if nix.base() or nix.da_loja(RAIZ):
+        # O endereço na loja muda a cada atualização. Serve o do perfil, se a pessoa instalou; aberto por `nix run`, não há um.
+        instalado = shutil.which("faxina") or ""
+        return [] if not instalado or instalado.startswith(nix.LOJA) else [instalado]
     return ["/usr/bin/python3", os.path.join(RAIZ, "faxina.py")]
 
 
@@ -69,6 +73,8 @@ def definir(vez):
                     os.unlink(c)
             rodar(["systemctl", "--user", "daemon-reload"], tempo=30)
         return
+    if not programa():
+        raise Falha("Para ter o lembrete, instale o Faxina no seu sistema. Aberto direto pelo Nix, ele não tem um endereço fixo.")
     os.makedirs(pasta(), exist_ok=True)
     for fim, conteudo in unidades(vez).items():
         with open(os.path.join(pasta(), UNIDADE + fim), "w", encoding="utf-8") as arq:
@@ -86,7 +92,7 @@ def definir(vez):
 
 def quanto():
     """Só o que a Limpeza já traz marcado."""
-    return sum(i.tamanho for c in limpeza.CATEGORIAS if c.marcada for i in limpeza.itens(c.id))
+    return sum(i.tamanho for c in limpeza.categorias() if c.marcada for i in limpeza.itens(c.id))
 
 
 def avisar(soma, espera=2 * 3600):
@@ -127,7 +133,7 @@ def principal():
 
 
 def disponivel():
-    return bool(shutil.which("systemctl"))
+    return bool(shutil.which("systemctl") and programa())
 
 
 if __name__ == "__main__":

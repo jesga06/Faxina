@@ -410,6 +410,8 @@ def qpdf(*args):
     try:
         r = subprocess.run([programa, "--warning-exit-0", *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=False)
     except FileNotFoundError as e:
+        if fontes.base_nixos():
+            raise Falha("Para PDF, falta o programa qpdf. Acrescente qpdf aos programas da sua configuração.") from e
         dica = "sudo pacman -S qpdf" if fontes.base_arch() else "sudo dnf5 install qpdf" if fontes.base_fedora() else "sudo apt install qpdf"
         raise Falha(f"Para PDF, falta o programa qpdf. Instale com: {dica}") from e
     except subprocess.TimeoutExpired as e:
@@ -521,6 +523,9 @@ def tratar(caminho):
 
 
 def olhar(caminho):
+    from . import limpeza
+    if limpeza.e_remoto(caminho):
+        return Olhada(caminho, erro="Este arquivo está em uma pasta remota ou na nuvem.")
     try:
         achados, avisos, _ = tratar(caminho)
         ordem = [LUGAR, PESSOA, APARELHO, QUANDO, OUTROS]
@@ -535,10 +540,19 @@ def olhar(caminho):
 
 def expandir(caminhos, limite=300):
     """Uma pasta vira os arquivos que estão direto nela. Devolve (arquivos, quantos ficaram de fora)."""
+    from . import limpeza
+    montagens = limpeza._ler_montagens_ou_none()
+    if montagens is None:
+        return [], 0
     arquivos, fora = [], 0
     for c in caminhos:
+        if limpeza._e_remoto_em(c, montagens):
+            continue
         if os.path.isdir(c):
-            dentro = sorted(e.path for e in os.scandir(c) if e.is_file() and not e.name.startswith("."))
+            dentro = sorted(e.path for e in os.scandir(c)
+                            if not e.name.startswith(".")
+                            and not limpeza._e_remoto_em(e.path, montagens)
+                            and e.is_file(follow_symlinks=False))
             sabe = [x for x in dentro if formato(x) in SABE]
             fora += len(dentro) - len(sabe)
             arquivos += sabe
@@ -559,6 +573,9 @@ def nome_livre(caminho):
 
 def limpar(caminho):
     """Cria a cópia ao lado do original, confere e devolve o caminho dela."""
+    from . import limpeza
+    if limpeza.e_remoto(caminho):
+        raise Falha("Este arquivo está em uma pasta remota ou na nuvem. O Faxina não mexe em arquivos remotos.")
     _, _, limpo = tratar(caminho)
     destino = nome_livre(caminho)
     # Só aparece na pasta depois de pronta e conferida.
